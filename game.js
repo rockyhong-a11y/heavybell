@@ -194,7 +194,14 @@ function mk(ch, x, dir, cpu) {
   return { ch, S: ROSTER[ch], x, y: DEPTH * .55, z: 0, vx: 0, vy: 0, vz: 0, dir, st: 'idle', t: 0, fr: 'idle0', gd: 'n', hp: 100, shown: 100, cpu, combo: 0, comboT: 0, safe: 0,
     want: 'a', plan: '', think: 30, pins: 0, finT: 0, bounce: 0, front: 0, flash: 0, downT: 0, struck: false };
 }
-function set(f, st, o) { f.st = st; f.t = 0; f.front = 0; if (o) Object.assign(f, o); }
+// Commit the first visible pose at the same tick as the state change, not on the
+// next fighter update. In particular a frozen impact never shows a stale pose.
+const FIRST_POSE = { strike:'jl0', grab:'wh0', hit:'hh1', stun:'hh1', fall:'fb0', down:'bump', getup:'sit', dash:'ra0', dkick:'ra0', run:'run0', rope:'rope', elbow:'top', climb:'climb0', top:'top', dive:'eb0', flat:'flat', win:'win0', lose:'down0' };
+function set(f, st, o) {
+  f.st = st; f.t = 0; f.front = 0;
+  if (FIRST_POSE[st]) f.fr = FIRST_POSE[st];
+  if (o) Object.assign(f, o);
+}
 const upright = f => f.st === 'idle' || f.st === 'strike' || f.st === 'grab' || f.st === 'hit' || f.st === 'stun' || f.st === 'run' || f.st === 'rope' || f.st === 'taunt';
 const floored = f => f.st === 'down';
 const other = f => f === M.p ? M.e : M.p;
@@ -223,13 +230,19 @@ function thud(x, y, big) {
   for (let i = 0; i < (big ? 22 : 12); i++) M.fx.push({ x: x + rnd(-26, 26), y: y + rnd(-4, 6), z: 1, vx: rnd(-2, 2), vz: rnd(.4, 1.8), t: 0, l: 16 + rnd(12), c: pick(['#e6f0fa', '#b8cae2', '#fff']), g: .07 });
 }
 function say(text, col = '#fff', size = 12) { M.msg = { text, col, t: 0, size }; }
-function knock(v, dir, pow = 1) { v.dir = -dir; set(v, 'fall', { vx: dir * 2.0 * pow, vz: 2.6 * pow, z: Math.max(v.z, 1), downT: downTime(v) }); }
+function knock(v, dir, pow = 1) { v.dir = -dir; set(v, 'fall', { vx: dir * 2.0 * pow, vy:0, vz: 2.6 * pow, z: Math.max(v.z, 1), downT: downTime(v) }); }
 const downTime = v => (v.cpu ? 84 : 62) + (100 - v.hp) * 1.1;
-function strike(f, kind) { set(f, 'strike', { kind, struck: false, vx: 0, vy: 0 }); sfx('whiff'); }
+function strike(f, kind) { set(f, 'strike', { kind, fr:STRIKE[kind].fr[0][1], struck: false, vx: 0, vy: 0 }); sfx('whiff'); }
 const frameAt = (fr, t) => { let i = 0; while (i + 1 < fr.length && fr[i + 1][0] <= t) i++; return fr[i][1]; };
 const tipX = (f, fr) => pX(f.ch, fr, 1), tipZ = (f, fr) => pZ(f.ch, fr, 1) + zoff(f, fr);
-const AIR = { fb1: 14, splash: 12, ra0: 40, ra1: 44 }; // 공중 그림이 경기 중 쓰일 때의 기본 몸 중심 높이
-const zoff = (f, fr) => airy(f.ch, fr) && f.st !== 'seq' ? (AIR[fr] || 48) - pZ(f.ch, fr, 2) : 0;
+// World z is clearance above the mat for loose poses. Paired techniques
+// instead use atlas origin coordinates (computed by place), exactly once.
+const floorZ = (ch, fr) => { const g=at(ch,fr); return (g[5]+g[3])/2-2; };
+const zoff = (f, fr) => f.st === 'seq' ? 0 : floorZ(f.ch,fr);
+const lerp=(a,b,t)=>a+(b-a)*t;
+const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+const snapPose=(f)=>({x:f.x,y:f.y,z:f.z,dir:f.dir,fr:f.fr,
+  hipX:f.x+f.dir*pX(f.ch,f.fr,2),hipZ:f.z+zoff(f,f.fr)+pZ(f.ch,f.fr,2)});
 function swoosh(f, a, b) { const p = [a, b].map(q => [f.x + f.dir * tipX(f, q), f.z + tipZ(f, q)]); M.fx.push({ x: p[1][0], y: f.y + 2, z: p[1][1], sx: p[0][0], sz: p[0][1], vx: 0, vz: 0, g: 0, t: 0, l: 10, sw: 1 }); }
 // Pose-space collision: the same atlas rectangle, anchor, mirror and airborne offset as sprite().
 const COLLIDER = {}, FIGHT_SOURCE = {}, FILTER_CANVAS = {};
@@ -374,15 +387,15 @@ function update(f, c) {
       const s = STRIKE[f.kind], tip = s.fr.find(q => q[0] === s.on)[1]; f.fr = frameAt(s.fr, f.t); f.vx = f.t < s.on ? f.dir * .9 : 0; f.vy = 0; if (f.t === s.on) swoosh(f, s.fr[0][1], tip);
       if (!f.struck && f.t >= s.on && f.t < s.off && upright(o) && !o.safe && (f.contact = poseContact(f,o,f.fr))) {
         f.struck = true; hurt(f, o, s.dmg); o.dir = -f.dir; f.vx = 0;
-        impact(f.contact.x, f.contact.y, f.contact.z, s.big); o.vx = f.dir * (s.big ? 1.6 : .9);
+        impact(f.contact.x, f.contact.y, f.contact.z, s.big); o.vx = f.dir * (s.big ? 1.6 : .9); o.vy = 0;
         if (o.st === 'run' && s.big) knock(o, f.dir);
-        else if (s.big) { if (o.hp < 45 && Math.random() < .5) knock(o, f.dir); else { set(o, 'stun', { len: 78 }); o.fr = 'hh1'; } }
-        else { set(o, 'hit', { gut: false, len: 16 }); o.fr = 'hh0'; }
+        else if (s.big) { if (o.hp < 45 && Math.random() < .5) knock(o, f.dir); else { set(o, 'stun', { len: 78, gut:false }); o.fr = 'hh1'; } }
+        else set(o, 'hit', { gut: false, len: 16, fr:'hh1' });
       }
       if (f.t >= s.end || (f.struck && c.a && f.t >= s.off)) { set(f, 'idle'); if (c.a) control(f, c); }
       break; }
     case 'hit': { const n = f.gut ? 'hb' : 'hh'; f.fr = n + (f.t < f.len * .6 ? 1 : 0); f.vx *= .86; f.vy = 0; if (f.t >= f.len) set(f, 'idle'); break; }
-    case 'stun': f.fr = f.t < 12 ? 'hh1' : 'dz' + ((f.t / 9 | 0) % 4); f.vx *= .8; f.vy = 0; if (c.taps) f.len -= 5 * c.taps; if (f.t >= f.len) set(f, 'idle', { safe: 14 }); break;
+    case 'stun': f.fr = f.t < 12 ? (f.gut?'hb1':'hh1') : 'dz' + ((f.t / 9 | 0) % 4); f.vx *= .8; f.vy = 0; if (c.taps) f.len -= 5 * c.taps; if (f.t >= f.len) set(f, 'idle', { safe: 14 }); break;
     case 'grab':
       f.fr = f.t < 4 ? 'wh0' : f.t < 14 ? 'lock0' : 'lock2'; f.vx = f.t < 11 ? f.dir * 1.6 : 0;
       if (f.t >= 4 && f.t < 13 && upright(o) && !o.safe && poseContact(f,o,f.fr,{joint:0,depth:10,radius:4,segment:.18})) { startLock(f, o); break; }
@@ -390,15 +403,15 @@ function update(f, c) {
     case 'run': run(f, o, c); break;
     case 'rope': f.fr = 'rope'; f.vx = 0; if (f.t === 1) { sfx('rope'); M.rope[f.x > 0 ? 1 : 0] = 14; } if (f.t > 9) { f.dir = -f.dir; const w = f.whip; f.bounce++; set(f, 'run', { whip: w }); } break;
     case 'dash': { // 달려들며 치는 기술: 래리어트, 니킥
-      const kn = f.ch === 'seri', on = f.t >= 5 && f.t < 16; f.fr = f.t < 5 ? 'ra0' : f.t < 18 ? 'ra1' : kn ? 'up2' : 'jr1'; if (f.t === 5) swoosh(f, 'ra0', 'ra1'); f.vx = f.dir * (f.t < 14 ? 3.2 * f.S.spd : 1); f.z = kn ? Math.max(0, 14 * Math.sin(Math.min(1, f.t / 18) * Math.PI)) : 0; runHit(f, o, 14, on); if (f.t > 26) set(f, 'idle', { z: 0 }); break; }
-    case 'dkick': f.fr = f.t < 6 ? 'ra0' : f.t < 20 ? 'ra1' : 'fb1'; f.vx = f.dir * 3.4; f.z = Math.max(0, 30 * Math.sin(Math.min(1, f.t / 24) * Math.PI) - 34 * Math.max(0, f.t / 24 - .4)); runHit(f, o, 14, f.t > 5 && f.t < 20);
-      if (f.t >= 24) { f.z = 0; sfx('slam'); set(f, 'down', { vx: 0, downT: 18, dir: f.dir }); } break;
+      const kn = f.ch === 'seri', on = f.t >= 5 && f.t < 16; f.fr = f.t < 5 ? 'ra0' : f.t < 18 ? 'ra1' : kn ? 'up2' : 'jr1'; if (f.t === 5) swoosh(f, 'ra0', 'ra1'); f.vx = f.struck ? 0 : f.dir * (f.t < 14 ? 3.2 * f.S.spd : 1); f.z = kn ? Math.max(0, 14 * Math.sin(Math.min(1, f.t / 18) * Math.PI)) : 0; runHit(f, o, 14, on); if (f.t > 26) set(f, 'idle', { z: 0 }); break; }
+    case 'dkick': f.fr = f.t < 6 ? 'ra0' : f.t < 20 ? 'ra1' : 'fb1'; f.vx = f.struck ? f.dir * .45 : f.dir * 3.4; f.z = Math.max(0, 30 * Math.sin(Math.min(1, f.t / 24) * Math.PI) - 34 * Math.max(0, f.t / 24 - .4)); runHit(f, o, 14, f.t > 5 && f.t < 20);
+      if (f.t >= 24) { f.z = 0; sfx('slam'); set(f, 'down', { vx: 0, vy: 0, downT: 18, dir: f.dir }); } break;
     case 'fall':
       f.fr = f.vz > .9 ? 'fb0' : 'fb1'; f.z += f.vz; f.vz -= .24; f.y = clamp(f.y, 3, DEPTH - 3);
       if (f.z <= 0) { f.z = 0; if (f.vz < -1.2) thud(f.x, f.y, false); f.vx *= .3; set(f, 'down'); } break;
     case 'down':
       f.z = 0; f.vy = 0; f.vx *= .8; f.fr = f.t < 7 ? 'bump' : 'down' + ((f.t / 26 | 0) % 2); if (c.taps) f.downT -= 5 * c.taps; if (f.t >= f.downT) set(f, 'getup'); break;
-    case 'getup': f.vx = f.vy = 0; f.fr = f.t < 8 ? 'up0' : f.t < 17 ? 'up1' : 'up2'; if (f.t > 23) set(f, 'idle', { safe: 10, plan: '' }); break;
+    case 'getup': f.vx = f.vy = 0; f.fr = f.t < 5 ? 'sit' : f.t < 11 ? 'up1' : f.t < 17 ? 'up0' : 'up2'; if (f.t > 23) set(f, 'idle', { safe: 10, plan: '' }); break;
     case 'elbow':
       f.fr = f.t < 6 ? 'top' : f.t < 20 ? 'eb0' : 'eb1'; f.z = f.t < 6 ? 0 : f.t < 20 ? 20 * Math.sin((f.t - 6) / 14 * Math.PI) : 0; f.vx = f.vy = 0; f.front = 1;
       if (f.t === 20) { sfx('slam'); M.shake = 6; const contact = floored(o) && landingContact(f,o,'eb1'); if (contact) { hurt(f, o, 7); impact(contact.x, contact.y, contact.z, true); o.downT += 16; set(o, 'down', { downT: o.downT - o.t }); } }
@@ -440,19 +453,35 @@ function runHit(f, o, dmg, on) {
 }
 
 // ───────── 힘겨루기 ─────────
+function lockPose(k) {
+  const {a,b}=k, u=ease(k.t/10), phase=(k.t/8|0)%4;
+  a.fr='lock'+phase; b.fr='lock'+((phase+2)%4);
+  const target=clamp((pX(a.ch,a.fr,0)+pX(b.ch,b.fr,4)+pX(b.ch,b.fr,0)+pX(a.ch,a.fr,4))/2,28,72);
+  k.gap=k.gap===undefined?target:lerp(k.gap,target,.35);const gap=k.gap;
+  const mid=clamp(k.mid,-halfW(k.y)+gap/2,halfW(k.y)-gap/2);
+  a.x=lerp(k.ax,mid-a.dir*gap/2,u); b.x=lerp(k.bx,mid-b.dir*gap/2,u);
+  a.y=lerp(k.ay,k.y,u);b.y=lerp(k.by,k.y,u);
+  a.z=b.z=0;
+}
+function beginLock(a,b,g=0) {
+  const k=M.lock={a,b,t:0,g,ax:a.x,bx:b.x,ay:a.y,by:b.y,mid:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  a.dir=sign(b.x-a.x);b.dir=-a.dir;
+  for(const f of [a,b])set(f,'lock',{vx:0,vy:0,z:0,want:'b'});
+  lockPose(k);return k;
+}
 function startLock(a, b) {
-  const adv = b.st === 'stun' || (b.st === 'run' && b.whip), wasRun = b.st === 'run'; const mid = clamp((a.x + b.x) / 2, -halfW(a.y) + 30, halfW(a.y) - 30), y = (a.y + b.y) / 2;
-  if (wasRun && !adv) { M.lock = null; }
-  a.dir = sign(b.x - a.x); b.dir = -a.dir; for (const f of [a, b]) { set(f, 'lock', { vx: 0, vy: 0, z: 0 }); f.x = mid - f.dir * 24; f.y = y; }
-  if (wasRun) return startSeq('toss', a, b); // 달려오는 상대는 바로 넘긴다
-  if (a.cpu) a.gd = aiMove(a, b); if (b.st === 'lock' && adv && a.gd) return startSeq(grabId(a, b, a.gd), a, b); // 비틀거리는 상대는 힘겨루기 없이 바로 기술
-  M.lock = { a, b, t: 0, g: 0 }; a.want = b.want = 'b'; sfx('hit');
-  if (a.cpu || b.cpu) { const c = a.cpu ? a : b; c.want = pick(['a', 'b', 'b', 'b', 'c']); c.gd = aiMove(c, other(c)); if (c.gd === 'n') c.want = 'b'; }
+  const adv=b.st==='stun'||(b.st==='run'&&b.whip), wasRun=b.st==='run';
+  if(wasRun)return startSeq('toss',a,b);
+  if(a.cpu)a.gd=aiMove(a,b);
+  if(adv&&a.gd)return startSeq(grabId(a,b,a.gd),a,b);
+  beginLock(a,b);sfx('hit');
+  if(a.cpu||b.cpu){const c=a.cpu?a:b;c.want=pick(['a','b','b','b','c']);c.gd=aiMove(c,other(c));if(c.gd==='n')c.want='b';}
 }
 function startLift(a, v) { const id = sign(a.x - v.x) === v.dir ? 'lift_f' : 'lift_h'; if (Math.abs(a.x - v.x) < 1) a.x -= a.dir; startSeq(id, a, v); }
-function holdLock(a, v) { // 일으켜 세운 뒤: 상대가 지쳐 있을수록 유리하게 시작
-  const mid = clamp((a.x + v.x) / 2, -halfW(a.y) + 30, halfW(a.y) - 30); a.dir = sign(v.x - a.x) || a.dir; v.dir = -a.dir; for (const f of [a, v]) { set(f, 'lock', { vx: 0, vy: 0, z: 0, want: 'b', gd: 'n' }); f.x = mid - f.dir * 24; f.y = a.y; }
-  M.lock = { a, b: v, t: 0, g: .3 + (1 - v.hp / 100) * .35 }; const c = a.cpu ? a : v; c.gd = aiMove(c, other(c)); clearPress();
+function holdLock(a,v){
+  beginLock(a,v,.3+(1-v.hp/100)*.35);
+  for(const f of [a,v])f.gd='n';
+  const c=a.cpu?a:v;c.gd=aiMove(c,other(c));clearPress();
 }
 const aiMove = (c, v) => isLow(v) ? (Math.random() < .75 ? 'n' : pick(['f', 'b', 'v'])) : pick(['n', 'f', 'b', 'v']);
 function updateLock(ci) { // g>0 이면 lock.a 우세
@@ -462,11 +491,10 @@ function updateLock(ci) { // g>0 이면 lock.a 우세
     if (f.cpu && !M.demo) p += LEVEL[M.round].push * (.7 + .6 * Math.random()); else if (c) { p += c.taps * .135 * (.9 + .1 * f.S.pow); if (c.a) f.want = 'a'; if (c.b) f.want = 'b'; if (c.c) f.want = 'c'; f.gd = dirOf(c, f); }
     k.g += s * p;
   }
-  const j = Math.round(k.g * 5) * a.dir; a.fr = 'lock' + ((k.t / 8 | 0) % 4); b.fr = 'lock' + ((k.t / 8 + 2 | 0) % 4);
-  const mid=(a.x+b.x)/2, gap=clamp((pX(a.ch,a.fr,0)+pX(b.ch,b.fr,4)+pX(b.ch,b.fr,0)+pX(a.ch,a.fr,4))/2,28,62);
-  a.x=mid-a.dir*gap/2; b.x=mid-b.dir*gap/2;
+  lockPose(k);
+  const j = Math.round(clamp(k.g,-1,1) * 5) * a.dir;
   k.jx = j + (k.t % 4 < 2 ? 1 : 0);
-  if (Math.abs(k.g) >= 1 || k.t > 170) {
+  if ((k.t >= 10 && Math.abs(k.g) >= 1) || k.t > 170) {
     M.lock = null;
     if (Math.abs(k.g) < .08) { for (const f of [a, b]) set(f, 'hit', { len: 16, vx: -f.dir * 2.4 }); return; }
     const w = k.g > 0 ? a : b, l = other(w); startSeq(w.want === 'a' ? 'knee' : w.want === 'c' ? 'whip' : grabId(w, l, w.gd), w, l);
@@ -508,7 +536,7 @@ const SEQ = {
   nabi_x: { fin: true, dmg: 26, hit: 104, end: 122, get: 1, star: 12, k: [F(0,'hv0','dz0',48), F(6,'hv1','dz1',48), F(12,'hv2','hh1',48,0,{ev:'big'}), F(20,'hv3','fb0',58), F(26,'idle0','fb1',66,24), F(34,'win0','bump',74,0,{ev:'thud'}), F(52,'top','down0',74), F(59,'eb0','down0',74,0,{w:40,m:8,f:0}), F(65,'vt11','down0',74,0,{w:104,m:18}), F(69,'vt9','down1',74,0,{w:116,m:26}), F(73,'vt7','down1',74,0,{w:124,m:34}), F(77,'vt5','down1',74,0,{w:128,m:42}), F(81,'vt3','down1',74,0,{w:124,m:49}), F(85,'vt1','down1',74,0,{w:116,m:56}), F(90,'splash','down1',74,0,{w:98,m:63}), F(104,'flat','bump',74,0,{m:76})] },
   // 마그마: 들어서 찍는 힘 기술
   magma_n: { name: '바디슬램', dmg: 14, hit: 48, end: 66, k: [H(0,'bs0','vb0',0,2,8,4), H(9,'bs1','vt1',0,2,4,-6), H(16,'bs1','vt3',0,2,4,0), F(40,'bs2','vt3',44,36), F(48,'bs2','bump',50)] },
-  magma_f: { name: '용암 조이기', dmg: 4, hit: 22, hits: [40, 58, 76], big: 1, end: 96, k: [F(0,'bs0','vb0',40), H(8,'bh0','vh0',0,2,6,-16), H(22,'bh1','vh1',0,2,6,-14), H(30,'bh0','vh0',0,2,6,-16), H(40,'bh1','vh1',0,2,6,-14), H(48,'bh0','vh0',0,2,6,-16), H(58,'bh1','vh1',0,2,6,-14), H(66,'bh0','vh0',0,2,6,-16), F(74,'bs1','fb1',46,40), F(82,'idle0','bump',56,0,{ev:'thud'})] },
+  magma_f: { name: '용암 조이기', dmg: 4, hit: 22, hits: [40, 58, 76], big: 1, end: 96, k: [F(0,'bs0','vb0',40), H(8,'bh0','vh0',0,2,6,-16), H(22,'bh1','vh1',0,2,6,-14), H(30,'bh0','vh0',0,2,6,-16), H(40,'bh1','vh1',0,2,6,-14), H(48,'bh0','vh0',0,2,6,-16), H(58,'bh1','vh1',0,2,6,-14), H(66,'bh0','vh0',0,2,6,-16), H(76,'bh1','vh1',0,2,6,-14), F(84,'bs1','bump',36,23), F(90,'idle0','bump',56,0,{ev:'thud'})] },
   magma_b: { name: '분화구 찍기', dmg: 16, hit: 58, end: 82, get: 1, k: [H(0,'bs0','vb0',0,2,8,4), H(9,'ss0','vt2',0,2,0,2), H(18,'ss0','vt3',0,2,0,2,G), H(26,'ss0','vt3',0,2,0,2,T), H(34,'ss0','vt3',0,2,0,2,G), H(42,'ss0','vt3',0,2,0,4,T), F(50,'bs2','vt3',36,40,{w:8}), F(58,'ss1','bump',38,0)] },
   magma_v: { name: '기둥 찍기', dmg: 17, hit: 62, end: 80, k: [H(0,'cs0','hh0',1,3,4,-4), H(12,'cs0','vc0',1,3,4,-2), H(20,'cs1','vc1',1,3,4,-2), H(28,'cs1','vc0',1,3,4,-2), H(36,'cs1','vc1',1,3,4,-2), H(44,'cs1','vc0',1,3,4,-2), F(54,'cs2','vt2',50,56), F(62,'cs2','bump',58)] },
   magma_x: { fin: true, dmg: 29, hit: 122, end: 142, get: 1, k: [H(0,'bs0','vb0',0,2,8,4), H(9,'bs1','vt3',0,2,4,0), H(18,'gp1','vt3',0,2,2,10), H(26,'gp0','vt3',0,2,2,10), H(38,'gp1','vt3',0,2,2,10), H(46,'gp0','vt3',0,2,2,10), F(60,'bs2','vt3',46,60), F(68,'bs2','bump',54,0,{ev:'thud'}), F(80,'win0','down0',54), F(94,'top','down0',54), F(101,'eb0','down1',54,0,{w:34,m:10,f:0}), F(109,'splash','down1',54,0,{w:88,m:28}), F(122,'flat','bump',54,0,{m:52})] },
@@ -520,30 +548,98 @@ const grabId = (f, o, d) => f.ch + '_' + (d === 'n' && isLow(o) ? 'x' : d);
 const at = (ch, fr) => { const a = IMG.at[ch][fr]; if (!a) throw new Error('그림 없음 ' + ch + ' ' + fr); return a; };
 const pX = (ch, fr, i) => at(ch, fr)[6 + i * 2], pZ = (ch, fr, i) => at(ch, fr)[7 + i * 2], airy = (ch, fr) => at(ch, fr)[18];
 function startSeq(id, a, v) {
-  const s = SEQ[id]; a.dir = sign(v.x - a.x) || a.dir; v.dir = -a.dir;
-  set(a, 'seq', { vx: 0, vy: 0, z: 0 }); set(v, 'seq', { vx: 0, vy: 0, z: 0 }); v.y = a.y;
-  let st = { w: 0, m: 0, ad: 1, vd: -1, f: 1 }; const k = s.k.map(q => (st = { ...st, w: 0, ...q }, st)); // 지정하지 않은 값은 앞 장면을 따른다(높이는 0)
-  const q = M.seq = { id, s, k, a, v, t: 0, dir: a.dir, x0: a.x, x1: a.x, vx0: v.x, i: -1, done: 0 };
-  let lo = 0, hi = 0; for (const e of k) { const p = place(q, e, 0); lo = Math.min(lo, p.vx - 14, p.ax - 14); hi = Math.max(hi, p.vx + 14, p.ax + 14); } // 링 안에서 끝나도록 시작점을 옮긴다
-  const hw = halfW(a.y); q.x1 = -hw - lo < hw - hi ? clamp(s.lift ? v.x - a.dir * k[0].x : a.x, -hw - lo, hw - hi) : 0;
-  if (s.fin) { sfx('fin'); M.banner = { t: 0, text: a.S.fin, who: a }; M.stop = 34; } else if (id !== 'whip' && !s.lift) say(s.name, a.S.col);
+  const s=SEQ[id], a0=snapPose(a), v0=snapPose(v);
+  a.dir=sign(v.x-a.x);if(Math.abs(v.x-a.x)<1)a.dir=a0.dir;
+  v.dir=-a.dir;
+  set(a,'seq',{vx:0,vy:0,z:0});set(v,'seq',{vx:0,vy:0,z:0});
+  let st={w:0,m:0,ad:1,vd:-1,f:1};
+  const keys=s.k.map(e=>(st={...st,w:0,ev:undefined,...e},st)),k=[];
+  // Show the horizontal landing silhouette *before* the contact tick.
+  // Both bodies descend continuously; the mat impact is still at the
+  // original authored key. This bridges upright/rotated and prone atlases.
+  for(const e of keys){
+    const prev=k[k.length-1],gap=prev?e.t-prev.t:0;
+    if(prev&&e.v==='bump'&&prev.v!=='bump'&&gap>=5){
+      const t=e.t-Math.min(6,gap-2),u=(t-prev.t)/gap;
+      const press=e.a==='flat';
+      k.push({...e,t,h:0,x:prev.h?e.x-sign(e.x)*6:lerp(prev.x,e.x,u),m:lerp(prev.m,e.m,u),a:press?'flat':prev.a,
+        w:press?Math.max(18,Math.min(38,(prev.w||36)*.45)):prev.w,
+        z:Math.max(18,Math.min(38,(prev.z||44)*.52)),ev:undefined});
+    }
+    k.push(e);
+  }
+  const q=M.seq={id,s,k,a,v,t:0,dir:a.dir,x0:a0.x,x1:a0.x,a0,v0,y: (a0.y+v0.y)/2,i:-1,done:0};
+  // Plan the whole trajectory within the ring, rather than clamping one body
+  // independently during the throw. Preserve the incoming positions on tick 0.
+  let lo=0,hi=0;
+  for(const e of k){const p=place(q,e,0);lo=Math.min(lo,p.vx-14,p.ax-14);hi=Math.max(hi,p.vx+14,p.ax+14);}
+  const hw=halfW(q.y);
+  q.x1=-hw-lo<hw-hi?clamp(s.lift?v0.x-q.dir*k[0].x:a0.x,-hw-lo,hw-hi):0;
+  a.fr=a0.fr;v.fr=v0.fr;a.dir=a0.dir;v.dir=v0.dir;a.z=a0.hipZ-pZ(a.ch,a.fr,2);v.z=v0.hipZ-pZ(v.ch,v.fr,2);
+  if(s.fin){sfx('fin');M.banner={t:0,text:a.S.fin,who:a};M.stop=34;}
+  else if(id!=='whip'&&!s.lift)say(s.name,a.S.col);
 }
-function place(q, e, bx) { // 한 장면에서 두 사람의 발 위치. 높이는 골반 기준으로 돌려준다
-  const { a, v, dir } = q, ad = dir * e.ad, vd = dir * e.vd, ax = bx + dir * e.m, pz = pZ(a.ch, e.a, 2), az = airy(a.ch, e.a) ? e.w - pz : e.w; let vx, vz;
-  if (e.h) { vx = ax + ad * (pX(a.ch, e.a, e.ai) + e.x) - vd * pX(v.ch, e.v, e.vi); vz = az + pZ(a.ch, e.a, e.ai) + e.z - pZ(v.ch, e.v, e.vi); if (!airy(v.ch, e.v)) vz = Math.max(0, vz); }
-  else { vx = bx + dir * e.x; vz = airy(v.ch, e.v) ? e.z - pZ(v.ch, e.v, 2) : e.z; }
-  return { ax, ap: az + pz, vx, vp: vz + pZ(v.ch, e.v, 2), ad, vd };
+function place(q,e,bx){
+  const {a,v,dir}=q,ad=dir*e.ad,vd=dir*e.vd;let ax=bx+dir*e.m;
+  const ag=floorZ(a.ch,e.a),vg=floorZ(v.ch,e.v),az=Math.max(ag,airy(a.ch,e.a)?e.w-pZ(a.ch,e.a,2):e.w+ag);
+  let vx,vz;
+  if(e.h){
+    vx=ax+ad*(pX(a.ch,e.a,e.ai)+e.x)-vd*pX(v.ch,e.v,e.vi);
+    vz=Math.max(vg,az+pZ(a.ch,e.a,e.ai)+e.z-pZ(v.ch,e.v,e.vi));
+  }else{
+    vx=bx+dir*e.x;vz=Math.max(vg,airy(v.ch,e.v)?e.z-pZ(v.ch,e.v,2):e.z+vg);
+  }
+  // Knee strikes and stomp/press end frames use the actual contact landmark.
+  if(q.id==='knee'&&e.a==='kn1')vx=ax+ad*pX(a.ch,e.a,1)-vd*pX(v.ch,e.v,4);
+  if(q.id.endsWith('_x')&&e.a==='flat') {
+    ax=vx+vd*pX(v.ch,e.v,4)-ad*pX(a.ch,e.a,4);
+  }
+  return {ax,az,ap:az+pZ(a.ch,e.a,2),ah:ax+ad*pX(a.ch,e.a,2),vx,vz,vp:vz+pZ(v.ch,e.v,2),vh:vx+vd*pX(v.ch,e.v,2),ad,vd};
 }
-function updateSeq() {
-  const q = M.seq, { s, a, v, k } = q; q.t++; let i = 0; while (i + 1 < k.length && k[i + 1].t <= q.t) i++;
-  const A = k[i], C = k[i + 1] || A, u = C === A ? 0 : (q.t - A.t) / (C.t - A.t), bx = q.x0 + (q.x1 - q.x0) * clamp(q.t / 16, 0, 1), p = place(q, A, bx), n = place(q, C, bx), mix = (x, y) => x + (y - x) * u;
-  a.fr = A.a; v.fr = A.v; a.dir = p.ad; v.dir = p.vd; a.x = mix(p.ax, n.ax); a.z = mix(p.ap, n.ap) - pZ(a.ch, A.a, 2); if (!airy(a.ch, A.a) && !A.w) a.z = 0;
-  if (A.h) { const e = C.h && C.ai === A.ai && C.vi === A.vi ? { ...A, x: mix(A.x, C.x), z: mix(A.z, C.z), m: mix(A.m, C.m) } : A, r = place(q, e, bx); v.x = r.vx; v.z = r.vp - pZ(v.ch, A.v, 2); }
-  else { v.x = mix(p.vx, n.vx); v.z = airy(v.ch, A.v) ? mix(p.vp, n.vp) - pZ(v.ch, A.v, 2) : A.z; }
-  for (const f of [a, v]) { const g = at(f.ch, f.fr); f.z = Math.max(f.z, (g[5] + g[3]) / 2 - 6); } // 몸이 매트 아래로 파고들지 않게
-  if (q.t < 7) v.x = q.vx0 + (v.x - q.vx0) * q.t / 7; // 첫 장면으로 부드럽게 붙는다
-  if (s.lift && q.t < 16) v.x = q.vx0 + (place(q, A, q.x1).vx - q.vx0) * q.t / 16; // 누운 상대는 그 자리에 두고 다가간다
-  v.front = A.f; a.front = A.f ? 0 : 1;
+function updateSeq(){
+  const q=M.seq,{s,a,v,k}=q;q.t++;
+  let i=0;while(i+1<k.length&&k[i+1].t<=q.t)i++;
+  const A=k[i],C=k[i+1]||A,u=C===A?0:(q.t-A.t)/(C.t-A.t),bx=lerp(q.x0,q.x1,ease(q.t/16)),p=place(q,A,bx),n=place(q,C,bx);
+  const ent=ease(q.t/(s.lift?12:7));
+  // One clock for both actors. Interpolate their world-space hip positions,
+  // not the top left of two differently cropped frames. Grounded frames
+  // use their own floor anchor. Keep grip points coupled until release.
+  a.fr=A.a;v.fr=A.v;a.dir=p.ad;v.dir=p.vd;
+  a.y=lerp(q.a0.y,q.y,ent);v.y=lerp(q.v0.y,q.y,ent);
+  a.x=lerp(q.a0.hipX,lerp(p.ah,n.ah,u),ent)-a.dir*pX(a.ch,a.fr,2);
+  const ag=floorZ(a.ch,a.fr),vg=floorZ(v.ch,v.fr);
+  a.z=Math.max(ag,lerp(q.a0.hipZ,lerp(p.ap,n.ap,u),ent)-pZ(a.ch,a.fr,2));
+  if(!airy(a.ch,A.a)&&!airy(a.ch,C.a)&&!A.w&&!C.w)a.z=ag;
+  let vh=lerp(p.vh,n.vh,u),vp=lerp(p.vp,n.vp,u);
+  if(A.h){
+    const gripU=C.h&&C.ai===A.ai&&C.vi===A.vi?u:0;
+    const hx=a.x+a.dir*(pX(a.ch,A.a,A.ai)+lerp(A.x,C.x,gripU));
+    const hz=a.z+pZ(a.ch,A.a,A.ai)+lerp(A.z,C.z,gripU);
+    const gx=hx-v.dir*pX(v.ch,A.v,A.vi),gz=Math.max(vg,hz-pZ(v.ch,A.v,A.vi));
+    // Start the follow-through just before a release key so a grip
+    // doesn't teleport into a free-flight pose at the key boundary.
+    const gh=gx+v.dir*pX(v.ch,A.v,2),gp=gz+pZ(v.ch,A.v,2);
+    const moving=C!==A&&(C.a!==A.a||C.v!==A.v||C.ad!==A.ad||C.vd!==A.vd||C.h!==A.h||C.ai!==A.ai||C.vi!==A.vi);
+    // When the grip pose itself changes, the receiver follows the next
+    // authored joint trajectory continuously. Static grips stay exact.
+    vh=moving?lerp(gh,n.vh,u):gh;
+    vp=moving?lerp(gp,n.vp,u):gp;
+    // Share horizontal correction across the bodies, so a moving hold
+    // stays coupled rather than only the victim sliding away from the hand.
+    // During release the coupling eases out; both keep their momentum.
+    const grip=C.h?1:1-ease((u-.45)/.55);
+    const shift=clamp((vh-gh)*.5,-10,10)*grip*ent;
+    a.x+=shift;vh-=shift;
+    // A grounded attacker cannot float to reach a taller receiver.
+    // Keep airborne or lifting grip height connected near the current hand.
+    const adjust=clamp((vp-gp)*.45,-12,12)*grip*ent;
+    if(airy(a.ch,A.a)||A.w){a.z=Math.max(ag,a.z+adjust);vp-=adjust;}
+    else vp-=adjust*.65;
+  }
+  v.x=lerp(q.v0.hipX,vh,ent)-v.dir*pX(v.ch,v.fr,2);
+  v.z=Math.max(vg,lerp(q.v0.hipZ,vp,ent)-pZ(v.ch,v.fr,2));
+  if(!A.h&&!C.h&&!airy(v.ch,A.v)&&!airy(v.ch,C.v)&&!A.z&&!C.z)v.z=vg;
+  v.front=A.f;a.front=A.f?0:1;
   if (i !== q.i) { q.i = i; if (A.ev === 'big') { hurt(a, v, 4); const hit=contactMarker(a,A.a); impact(hit.x, a.y, hit.z, true); } if (A.ev === 'thud') thud(v.x, v.y, false); if (i && airy(a.ch, A.a) && !airy(a.ch, k[i - 1].a)) sfx('whiff'); }
   // 필살기 효과
   const puff = (x, z, c, n = 1) => { for (let j = 0; j < n; j++) M.fx.push({ x: x + rnd(-18, 18), y: a.y + 1, z: z + rnd(-12, 20), vx: rnd(-.5, .5), vz: rnd(.2, 1.2), t: 0, l: 22, c: pick(c), g: 0 }); };
@@ -553,29 +649,36 @@ function updateSeq() {
   if (q.id === 'magma_x' && q.t > 18) puff(a.x, a.z + 30, ['#ff9424', '#ffe884', '#e84c10'], 2);
   if (q.id === 'magma_f' && q.t > 8 && q.t < 74 && q.t % 2) puff(a.x + a.dir * 10, 50, ['#ff9424', '#ffe884']);
   if (q.t === s.hit || (s.hits && s.hits.includes(q.t))) {
-    if (q.id === 'whip') { M.seq = null; v.dir = a.dir; a.y = clamp(a.y, 3, DEPTH - 3); set(v, 'run', { whip: true, bounce: 0, front: 0, z: 0 }); set(a, 'idle'); a.fr = 'wh1'; sfx('whiff'); return; }
-    hurt(a, v, s.dmg); if (s.big) impact(q.id === 'knee' ? a.x + a.dir * pX(a.ch, 'kn1', 1) : (a.x + v.x) / 2, a.y + 1, q.id === 'knee' ? a.z + pZ(a.ch, 'kn1', 1) : (a.z + pZ(a.ch,a.fr,4) + v.z + pZ(v.ch,v.fr,4))/2, q.id === 'knee'); else thud(v.x, v.y, s.fin);
+    if (q.id === 'whip') { M.seq = null; v.dir = a.dir; a.y = clamp(a.y, 3, DEPTH - 3); set(v, 'run', { whip: true, bounce: 0, front: 0, z: 0 }); set(a, 'idle', {vx:0,vy:0}); a.fr = 'wh1'; sfx('whiff'); return; }
+    hurt(a, v, s.dmg); if (s.big) { const h=contactMarker(a,a.fr,q.id==='knee'?1:0); impact(h.x,a.y+1,h.z,q.id==='knee'); } else thud(v.x+v.dir*pX(v.ch,v.fr,2),v.y,s.fin);
   }
   if (q.t >= s.end) {
     M.seq = null; a.z = v.z = 0; for (const f of [a, v]) { const h = halfW(f.y); f.x = clamp(f.x, -h, h); }
     if (s.lift) return holdLock(a, v);
-    if (s.stun) set(v, 'stun', { len: 70 }); else { set(v, 'down', { downT: downTime(v) + (s.fin ? 80 : 0), fr: 'down0' }); v.t = 8; }
-    set(a, s.get ? 'getup' : 'idle'); if (s.fin) v.finT = 200;
+    if (s.stun) set(v,'stun',{len:70,gut:true,fr:'hb1',vx:0,vy:0}); else {set(v,'down',{downT:downTime(v)+(s.fin?80:0),fr:'bump',vx:0,vy:0});}
+    // Keep the last drawn attacker pose through the transition; the next
+    // get-up/idle tick picks its recovery pose. No zero-frame standing flash.
+    const last=a.fr;set(a,s.get?'getup':'idle',{fr:last,vx:0,vy:0}); if (s.fin) v.finT = 200;
   }
 }
 
 // ───────── 핀폴 ─────────
 function startPin(a, v) {
-  if (v.t < 6) return; const side = sign(a.x - v.x) || 1; set(a, 'pin', { vx: 0, vy: 0, x: v.x + side * 5, y: v.y + 1, z: 0, front: 1, dir: side, fr: 'cover0' }); set(v, 'pinned', { vx: 0, vy: 0, fr: 'pinned' });
+  if (v.t < 6) return;
+  const a0=snapPose(a),side=sign(a.x-v.x);
+  set(a,'pin',{vx:0,vy:0,z:0,front:1,dir:-side,fr:'cover0'});
+  set(v,'pinned',{vx:0,vy:0,fr:'pinned'});
+  const tx=v.x+v.dir*pX(v.ch,v.fr,4)-a.dir*pX(a.ch,a.fr,4);
+  a.x=a0.x;a.y=a0.y;
   const lv = LEVEL[M.round], h = v.hp / 100; let out = null, need = 0;
   if (v.cpu) { // 상대는 체력과 난이도로 탈출 시점을 정한다
     const p = h > .35 ? 1 : clamp((.20 + h * 2.3) * lv.kick * (v.finT ? .35 : 1) * Math.pow(.72, v.pins), 0, .96);
     if (Math.random() < p) out = h > .6 ? rnd(18, 50) : h > .35 ? rnd(55, 105) : rnd(100, 142);
   } else need = Math.round(4 + (1 - h) * 9 + (v.finT ? 5 : 0) + Math.min(4, v.pins));
-  v.pins++; M.pin = { a, v, t: -14, n: 0, out, need, got: 0 }; say('폴!', '#ffe888');
+  v.pins++; M.pin = { a, v, t: -14, n: 0, out, need, got: 0, a0, tx }; say('폴!', '#ffe888');
 }
 function updatePin(ci) {
-  const p = M.pin; p.t++; if (!p.v.cpu && ci) p.got += ci.taps; p.v.fr = p.v.cpu || !ci || !ci.taps ? (p.t % 20 < 10 ? 'pinned' : 'pinned') : 'kout';
+  const p = M.pin; p.t++; const u=ease((p.t+14)/12);p.a.x=lerp(p.a0.x,p.tx,u);p.a.y=lerp(p.a0.y,p.v.y+1,u); if (!p.v.cpu && ci) p.got += ci.taps; p.v.fr = p.v.cpu || !ci || !ci.taps ? (p.t % 20 < 10 ? 'pinned' : 'pinned') : 'kout';
   p.wig = (!p.v.cpu && ci && ci.taps) || (p.out !== null && p.t > p.out - 14) ? 1 - (M.t % 3) : 0;
   const n = p.t < 0 ? 0 : Math.floor(p.t / 48) + 1; if (n > p.n && n <= 3) { p.n = n; sfx('count'); M.shake = 3; M.count = { n, t: 0 }; M.ref.slap = 12; crowd(.12 + n * .1); }
   const free = p.v.cpu ? p.out !== null && p.t >= p.out : p.got >= p.need && p.t > 6;
@@ -641,8 +744,11 @@ function tick() {
   else if (M.lock) updateLock(c);
   else if (M.pin) { updatePin(c); }
   else {
-    const ce = M.over ? { x: 0, y: 0, taps: 0 } : ai(e); update(p, c); if (!M.seq && !M.lock && !M.pin) update(e, ce);
-    if (upright(p) && upright(e) && Math.abs(p.x - e.x) < 25 && Math.abs(p.y - e.y) < 11) { const s = p.x < e.x ? -1 : 1, k = (25 - Math.abs(p.x - e.x)) / 2; if (p.st !== 'run' || !p.whip) if (e.st !== 'run' || !e.whip) { p.x = clamp(p.x + s * k, -halfW(p.y), halfW(p.y)); e.x = clamp(e.x - s * k, -halfW(e.y), halfW(e.y)); } }
+    const ce=M.over?{x:0,y:0,taps:0}:ai(e);
+    const before=e.hp,st=e.st;
+    update(p,c);
+    if(!M.seq&&!M.lock&&!M.pin&&!M.stop&&e.hp===before&&e.st===st)update(e,ce);
+    if (!M.stop && !M.seq && !M.lock && !M.pin && upright(p) && upright(e) && Math.abs(p.x - e.x) < 25 && Math.abs(p.y - e.y) < 11) { const s = p.x < e.x ? -1 : 1, k = (25 - Math.abs(p.x - e.x)) / 2; if (p.st !== 'run' || !p.whip) if (e.st !== 'run' || !e.whip) { p.x = clamp(p.x + s * k, -halfW(p.y), halfW(p.y)); e.x = clamp(e.x - s * k, -halfW(e.y), halfW(e.y)); } }
   }
   for (const q of M.fx) { q.t++; if (!q.star) { q.x += q.vx; q.z += q.vz; q.vz -= q.g; if (q.z < 0) { q.z = 0; q.vz = 0; } } } M.fx = M.fx.filter(q => q.t < q.l);
   moveRef(); camera();
