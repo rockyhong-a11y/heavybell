@@ -10,7 +10,7 @@
 @font-face{font-family:Galmuri11;font-weight:700;src:url(font/Galmuri11-Bold.woff2) format('woff2')}
 @font-face{font-family:Galmuri9;font-weight:400;src:url(font/Galmuri9.woff2) format('woff2')}
 html,body{margin:0;height:100%;background:#0a0818;color:#fff;overflow:hidden;overscroll-behavior:none}
-body{position:fixed;inset:0;box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+body{position:fixed;top:0;left:0;width:var(--hb-vw,100%);height:var(--hb-vh,100%);height:var(--hb-vh,100dvh);box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #stage{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center}
 canvas{display:block;image-rendering:crisp-edges;image-rendering:pixelated}
 *{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -18,6 +18,6 @@ canvas{display:block;image-rendering:crisp-edges;image-rendering:pixelated}
 </head>
 <body>
 <div id="stage"><canvas id="c" role="img" aria-label="헤비벨 게임 화면"></canvas></div>
-<script src="game.js?v=20261224-arena8"></script>
+<script src="game.js?v=20261224-duo9"></script>
 </body>
 </html>

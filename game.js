@@ -37,18 +37,6 @@ const sameZone=(f,o)=>zoneOf(f)===zoneOf(o);
 const bounds=(f,y=f.y)=>zoneOf(f)<0?[-FLOOR_END,-halfW(y)-35]:zoneOf(f)>0?[halfW(y)+35,FLOOR_END]:[-halfW(y),halfW(y)];
 const boundX=(f,x,y=f.y)=>{const [lo,hi]=bounds(f,y);return clamp(x,lo,hi);};
 function gateSide(f){const z=zoneOf(f);return z?(Math.abs(f.x)<halfW(f.y)+62?z:0):(Math.abs(f.x)>halfW(f.y)-24?sign(f.x):0);}
-const PROPS=[
- {id:'chair',name:'접이식 의자',uses:3,range:28,dmg:10,col:'#bfcad7',side:-1,y:23,offset:67},
- {id:'bat',name:'야구 방망이',uses:3,range:40,dmg:8,col:'#d8af7a',side:1,y:21,offset:76},
- {id:'stick',name:'죽도',uses:4,range:47,dmg:6,col:'#efc878',side:-1,y:72,offset:99},
- {id:'bin',name:'쓰레기통',uses:2,range:25,dmg:12,col:'#8299b0',side:1,y:71,offset:64},
- {id:'table',name:'접이식 테이블',uses:1,range:34,dmg:16,col:'#a66e48',side:1,y:44,offset:124}
-];
-const propDef=id=>PROPS.find(p=>p.id===id);
-function newProps(){return PROPS.map(p=>({id:p.id,x:p.side*Math.min(FLOOR_END-6,halfW(p.y)+p.offset),y:p.y,zone:p.side,uses:p.uses,owner:null}));}
-function nearbyProp(f){return M.props?.filter(p=>!p.owner&&p.uses>0&&p.zone===zoneOf(f)&&Math.abs(p.x-f.x)<29&&Math.abs(p.y-f.y)<17).sort((a,b)=>Math.hypot(a.x-f.x,a.y-f.y)-Math.hypot(b.x-f.x,b.y-f.y))[0]||null;}
-function dropProp(f,spent=false){const p=f.weapon;if(!p)return;f.weapon=null;p.owner=null;p.zone=zoneOf(f);p.x=boundX(f,f.x+f.dir*14);p.y=clamp(f.y+4,4,DEPTH-4);if(spent||p.uses<=0){p.uses=0;say(propDef(p.id).name+' 파손!', '#ffbb74');}else say(propDef(p.id).name+' 내려놓기','#c4d1e0');}
-function pickProp(f){const p=nearbyProp(f);if(!p||f.weapon)return false;p.owner=f;f.weapon=p;say(propDef(p.id).name+' 획득!', '#ffe888');sfx('ui');return true;}
 function crossRope(f,side){if(!side||f.st!=='idle')return false;const from=zoneOf(f),to=from?0:side;
  const dest=side*(halfW(f.y)+(to?45:-15));
  set(f,'cross',{sx:f.x,sy:f.y,tx:dest,to,crossDir:sign(dest-f.x),vx:0,vy:0,z:0,fr:'climb0'});
@@ -65,33 +53,43 @@ const cv = document.getElementById('c'), stage = document.getElementById('stage'
 const cx = cv.getContext('2d');
 const L = { W: 480, H: 240, VH: 240, split: false, bgY: 108 };
 function layout() {
-  const w = stage.clientWidth || innerWidth, h = stage.clientHeight || innerHeight, a = w / h;
-  if (a < .8) { // 세로: 위는 경기장, 아래는 조작판
-    L.split = true; L.W = 270; L.H = clamp(Math.round(270 / a), 340, 640);
-    L.VH = Math.min(300, L.H - 130); L.bgY = BACK - Math.round(L.VH * .49);
-  } else {
-    L.split = false; L.H = 240; L.W = clamp(Math.round(240 * a), 300, 640); L.VH = 240; L.bgY = 108;
+  const vv=window.visualViewport;
+  const vw=Math.max(1,Math.min(innerWidth,vv?.width||innerWidth));
+  const vh=Math.max(1,Math.min(innerHeight,vv?.height||innerHeight));
+  document.body.style.setProperty('--hb-vw',vw+'px');
+  document.body.style.setProperty('--hb-vh',vh+'px');
+  const w=stage.clientWidth||vw,h=stage.clientHeight||vh,a=w/h;
+  // The Duo displays have almost the same portrait aspect ratio, but the
+  // inner display has more room. For compact portrait and 4:3-ish unfolded
+  // landscape, dedicate a lower area to controls instead of covering the ring.
+  L.split=a<1.72;
+  if(L.split){
+    L.W=Math.max(270,Math.round(a*385),Math.min(620,Math.round(w/1.7)));
+    L.H=Math.max(385,Math.round(L.W/a));
+    L.VH=Math.min(320,Math.max(235,Math.min(L.H-150,Math.round(L.H*.64))));
+    L.bgY=BACK-Math.round(L.VH*.49);
+  }else{
+    L.H=240;L.W=Math.max(360,Math.round(240*a));L.VH=240;L.bgY=108;
   }
-  // Match the backing buffer to the visible device pixels instead of rendering
-  // at an even integer scale and letting the browser downsample it a second time.
-  const s = Math.min(w / L.W, h / L.H);
-  const cssW = Math.floor(L.W * s), cssH = Math.floor(L.H * s);
-  const dpr = Math.min(devicePixelRatio || 1, 4096 / Math.max(cssW, cssH), Math.sqrt(8388608 / (cssW * cssH)));
-  const pixelW = Math.max(1, Math.round(cssW * dpr)), pixelH = Math.max(1, Math.round(cssH * dpr));
-  if (cv.width !== pixelW || cv.height !== pixelH) { cv.width = pixelW; cv.height = pixelH; }
-  cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
-  cx.setTransform(pixelW / L.W, 0, 0, pixelH / L.H, 0, 0);
-  cx.imageSmoothingEnabled = false;
-  const W = L.W, H = L.H;
-  if (L.split) {
-    const zh = H - L.VH, k = Math.min(1, zh / 170), cy = L.VH + zh * .50;
-    L.stick = { x: 68, y: cy + 4, r: 38 * k };
-    L.btn = { a: { x: W - 104, y: cy + 32 * k, r: 28 * k }, b: { x: W - 42, y: cy + 2, r: 28 * k }, c: { x: W - 100, y: cy - 36 * k, r: 23 * k }, d: { x: W - 42, y: cy - 59 * k, r: 23 * k } };
-  } else {
-    L.stick = { x: 58, y: H - 50, r: 32 };
-    L.btn = { a: { x: W - 94, y: H - 31, r: 24 }, b: { x: W - 38, y: H - 54, r: 24 }, c: { x: W - 92, y: H - 86, r: 20 }, d: { x: W - 40, y: H - 108, r: 22 } };
+  const s=Math.min(w/L.W,h/L.H);
+  const cssW=Math.max(1,Math.floor(L.W*s)),cssH=Math.max(1,Math.floor(L.H*s));
+  const dpr=Math.min(devicePixelRatio||1,4096/Math.max(cssW,cssH),Math.sqrt(8388608/(cssW*cssH)));
+  const pixelW=Math.max(1,Math.round(cssW*dpr)),pixelH=Math.max(1,Math.round(cssH*dpr));
+  if(cv.width!==pixelW||cv.height!==pixelH){cv.width=pixelW;cv.height=pixelH;}
+  cv.style.width=cssW+'px';cv.style.height=cssH+'px';
+  cx.setTransform(pixelW/L.W,0,0,pixelH/L.H,0,0);cx.imageSmoothingEnabled=false;
+  const W=L.W,H=L.H;
+  if(L.split){
+    const zh=H-L.VH,k=Math.min(1,zh/170),cy=L.VH+zh*.5;
+    const edge=Math.min(90,Math.round(W*.19));
+    L.stick={x:Math.max(64,edge),y:cy+4,r:38*k};
+    L.btn={a:{x:W-edge-62,y:cy+32*k,r:28*k},b:{x:W-edge,y:cy+2,r:28*k},c:{x:W-edge-58,y:cy-36*k,r:23*k},d:{x:W-edge,y:cy-59*k,r:23*k}};
+  }else{
+    L.stick={x:58,y:H-50,r:32};
+    L.btn={a:{x:W-94,y:H-31,r:24},b:{x:W-38,y:H-54,r:24},c:{x:W-92,y:H-86,r:20},d:{x:W-40,y:H-108,r:22}};
   }
-  releaseAll();
+  // Drop stale gesture coordinates without resetting the match.
+  ui=[];releaseAll();
 }
 
 // ───────── 입력 ─────────
@@ -118,7 +116,7 @@ function onDown(e) {
   const k = hitBtn(x, y);
   if (k) { ptr.set(e.pointerId, { t: 'btn', k }); pressBtn(k); }
   else if (x < L.W * .5 && y > (L.split ? L.VH : L.H * .3) && ![...ptr.values()].some(p => p.t === 'stick')) {
-    const r = L.stick.r, p = { t: 'stick', bx: clamp(x, r + 4, L.W * .5), by: clamp(y, (L.split ? L.VH : 60) + r * .6, L.H - r * .6), x, y };
+    const r = L.stick.r, p = { t: 'stick', bx: clamp(x, r + 4, L.W * .5), by: clamp(y, (L.split ? L.VH : 60) + r, L.H - r), x, y };
     ptr.set(e.pointerId, p); moveStick(p);
   }
 }
@@ -224,19 +222,18 @@ function setMute(m) { mute = m; try { localStorage.setItem('hb-mute', m ? '1' : 
 
 // ───────── 선수 ─────────
 function mk(ch, x, dir, cpu) {
-  return { ch, S: ROSTER[ch], zone:0, weapon:null,damageStage:0, x, y: DEPTH * .55, z: 0, vx: 0, vy: 0, vz: 0, dir, st: 'idle', t: 0, fr: 'idle0', gd: 'n', hp: 100, shown: 100, cpu, combo: 0, comboT: 0, safe: 0,
+  return { ch, S: ROSTER[ch], zone:0, damageStage:0, x, y: DEPTH * .55, z: 0, vx: 0, vy: 0, vz: 0, dir, st: 'idle', t: 0, fr: 'idle0', gd: 'n', hp: 100, shown: 100, cpu, combo: 0, comboT: 0, safe: 0,
     want: 'a', plan: '', think: 30, pins: 0, finT: 0, bounce: 0, front: 0, flash: 0, downT: 0, struck: false };
 }
 // Commit the first visible pose at the same tick as the state change, not on the
 // next fighter update. In particular a frozen impact never shows a stale pose.
 const FIRST_POSE = { strike:'jl0', grab:'wh0', hit:'hh1', stun:'hh1', fall:'fb0', down:'bump', getup:'sit', dash:'ra0', dkick:'ra0', run:'run0', rope:'rope', elbow:'top', climb:'climb0', top:'top', dive:'eb0', flat:'flat', win:'win0', lose:'down0' };
 function set(f, st, o) {
-  if(f.st==='weapon'&&st!=='weapon'&&f.weapon&&!f.weaponCharged){f.weapon.uses--;f.weaponCharged=true;if(f.weapon.uses<=0)dropProp(f,true);}
   f.st = st; f.t = 0; f.front = 0;
   if (FIRST_POSE[st]) f.fr = FIRST_POSE[st];
   if (o) Object.assign(f, o);
 }
-const upright = f => f.st === 'idle' || f.st === 'strike' || f.st === 'grab' || f.st === 'hit' || f.st === 'stun' || f.st === 'run' || f.st === 'rope' || f.st === 'taunt'||f.st==='weapon';
+const upright = f => f.st === 'idle' || f.st === 'strike' || f.st === 'grab' || f.st === 'hit' || f.st === 'stun' || f.st === 'run' || f.st === 'rope' || f.st === 'taunt';
 const floored = f => f.st === 'down';
 const other = f => f === M.p ? M.e : M.p;
 const near = (f, o, rx, ry = 17) => sameZone(f,o)&&Math.abs(o.x - f.x) < rx && Math.abs(o.y - f.y) < ry;
@@ -244,7 +241,7 @@ const ahead = (f, o, r, ry = 17) => { const d = (o.x - f.x) * f.dir; return same
 const isLow = f => f.hp <= LOW;
 const groggy = f => f.hp <= GROGGY || f.finT > 0;
 const pinOn = () => !zoneOf(M.p)&&!zoneOf(M.e)&&!M.over && !M.seq && !M.lock && !M.pin && floored(M.e) && groggy(M.e) && !['down', 'fall', 'getup'].includes(M.p.st); // 폴 버튼을 띄울 때
-const specialOn=()=>M&&!M.intro&&!M.over&&!M.seq&&!M.lock&&!M.pin&&(pinOn()||(M.p.st==='idle'&&(M.p.weapon||nearbyProp(M.p))));
+const specialOn=()=>M&&!M.intro&&!M.over&&!M.seq&&!M.lock&&!M.pin&&pinOn();
 // 타격: fr = [시각, 그림]. on~off 사이에 주먹이나 발이 뻗은 끝점으로 맞았는지 본다
 const STRIKE = {
   jl:    { fr: [[0, 'jl0'], [3, 'jl1'], [5, 'jl2'], [11, 'jl1'], [14, 'jl0']], on: 5, off: 11, end: 17, dmg: 3, hit: 'hh' },
@@ -269,7 +266,7 @@ function thud(x, y, big) {
   for (let i = 0; i < (big ? 22 : 12); i++) M.fx.push({ x: x + rnd(-26, 26), y: y + rnd(-4, 6), z: 1, vx: rnd(-2, 2), vz: rnd(.4, 1.8), t: 0, l: 16 + rnd(12), c: pick(['#e6f0fa', '#b8cae2', '#fff']), g: .07 });
 }
 function say(text, col = '#fff', size = 12) { M.msg = { text, col, t: 0, size }; }
-function knock(v, dir, pow = 1) { v.dir = -dir; set(v, 'fall', { vx: dir * 2.0 * pow, vy:0, vz: 2.6 * pow, z: Math.max(v.z, 1), downT: downTime(v) });if(v.weapon)dropProp(v); }
+function knock(v, dir, pow = 1) { v.dir = -dir; set(v, 'fall', { vx: dir * 2.0 * pow, vy:0, vz: 2.6 * pow, z: Math.max(v.z, 1), downT: downTime(v) }); }
 const downTime = v => (v.cpu ? 84 : 62) + (100 - v.hp) * 1.1;
 function strike(f, kind) { set(f, 'strike', { kind, fr:STRIKE[kind].fr[0][1], struck: false, vx: 0, vy: 0 }); sfx('whiff'); }
 const frameAt = (fr, t) => { let i = 0; while (i + 1 < fr.length && fr[i + 1][0] <= t) i++; return fr[i][1]; };
@@ -423,30 +420,12 @@ function landingContact(f,o,fr,depth=12) {
 }
 const corner = f => !zoneOf(f)&&POSTS.find(p => Math.abs(f.x - p[0] * .93) < 34 && Math.abs(f.y - p[1]) < 26);
 
-// The weapon endpoint used for rendering is also the only active
-// contact segment. Hits are committed once at the authored swing window.
-function weaponLine(f){
- const w=f.weapon,def=propDef(w.id),h=contactMarker(f,f.fr,1),swing=f.st==='weapon';
- const phi=swing?(f.t<8?-.85+(f.t/8)*.25:f.t<13?-.60+(f.t-8)/5*.85:.25+(f.t-13)/12*.5):.95;
- return {x:h.x,y:f.y,z:h.z,dx:Math.cos(phi)*def.range*f.dir,dz:-Math.sin(phi)*def.range,def};
-}
-function weaponContact(f,o,line){
- if(!sameZone(f,o)||Math.abs(f.y-o.y)>11||o.safe||(o.x-f.x)*f.dir<-6)return null;
- for(let u=.28;u<=1.01;u+=.09){
-  const x=line.x+line.dx*u,sy=line.y-line.z-line.dz*u;
-  for(let r=0;r<=4;r++)for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++)
-    if(i*i+j*j<=r*r&&visibleAt(o,x+i,sy+j))return{x:x+i,y:o.y,z:o.y-sy-j};
- }
- return null;
-}
 function control(f, c) { // 평상시 조작
   const o = other(f), mv = 1.45 * f.S.spd; let x = c.x, y = c.y; const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
   f.vx = x * mv; f.vy = y * mv * .72;
   if (Math.abs(o.x - f.x) > 8 && o.st !== 'fall') f.dir = sign(o.x - f.x);
   const mvg = m > .2; if (mvg) { f.walk = (f.walk || 0) + (x * f.dir >= -.1 ? 1 : -1) * .22 * f.S.spd; f.fr = 'walk' + ((Math.floor(f.walk) % 8 + 8) % 8); } else f.fr = 'idle' + ((f.t / 8 | 0) % 6);
   const lying = floored(o) && near(f, o, 46, 20);
-  if(c.d&&f.weapon){dropProp(f);return;}
-  if(c.d&&nearbyProp(f)){pickProp(f);return;}
   if(c.c&&gateSide(f)){crossRope(f,gateSide(f));return;}
   if((f.hp<=GROGGY||f.finT>0)&&!mvg)f.fr='dz'+((f.t/11|0)%4);
   if(zoneOf(f)||zoneOf(o))f.goPin=0;
@@ -456,11 +435,10 @@ function control(f, c) { // 평상시 조작
     if (m > .5 && x * dx + y * dy < 0) f.goPin = 0; else if (d > 1) { f.vx = dx / d * mv; f.vy = dy / d * mv * .72; if (!mvg) { f.walk = (f.walk || 0) + .22 * f.S.spd; f.fr = 'walk' + (Math.floor(f.walk) % 8 + 8) % 8; } }
   }
   if (c.a) {
-    if(f.weapon){set(f,'weapon',{fr:'jr0',vx:0,vy:0,struck:false,weaponCharged:false});sfx('whiff');return;}
     if (lying) return set(f, 'elbow', { vx: 0, vy: 0, struck: false, x: f.x + (o.x - f.x) * .4, y: o.y + 1 });
     const n = f.comboT > 0 ? f.combo : 0; f.combo = (n + 1) % 3; f.comboT = 34; return strike(f, ['jl', 'jr', 'heavy'][n]);
   }
-  if (c.b) { if(f.weapon)dropProp(f);if (lying) { if (o.t > 6) startLift(f, o); return; } return set(f, 'grab', { vx: 0, vy: 0, gd: dirOf(c, f) }); }
+  if (c.b) { if (lying) { if (o.t > 6) startLift(f, o); return; } return set(f, 'grab', { vx: 0, vy: 0, gd: dirOf(c, f) }); }
   if (c.c) {
     if (floored(o) || o.st === 'stun') { const p = corner(f); if (p) return set(f, 'climb', { post: p, vx: 0, vy: 0, sx: f.x, sy: f.y }); }
     if (Math.abs(x) > .3) f.dir = sign(x);
@@ -475,22 +453,8 @@ function update(f, c) {
       const u=clamp(f.t/27,0,1),m=ease(u);
       f.x=lerp(f.sx,f.tx,m);f.y=f.sy;f.z=20*Math.sin(Math.PI*u);
       f.fr=u<.25?'climb0':u<.7?'climb1':'up2';f.vx=f.vy=0;
-      if(u>=1){f.zone=f.to;f.z=0;set(f,'idle',{safe:14,fr:'idle0'});if(!f.cpu)say(f.zone?'장외! 무기 근처에서 줍기':'링 복귀!','#ffe888',10);}
+      if(u>=1){f.zone=f.to;f.z=0;set(f,'idle',{safe:14,fr:'idle0'});if(!f.cpu)say(f.zone?'장외! 타격 및 잡기 가능':'링 복귀!','#ffe888',10);}
       break;}
-    case 'weapon': {
-      if(!f.weapon){set(f,'idle');break;}
-      f.vx=f.vy=0;f.fr=f.t<5?'jr0':f.t<10?'jr1':f.t<19?'jr2':'jr1';
-      const l=weaponLine(f);
-      if(!f.struck&&f.t>=10&&f.t<17&&(upright(o)||floored(o))){
-        const hit=weaponContact(f,o,l);
-        if(hit){f.struck=true;hurt(f,o,l.def.dmg);impact(hit.x,hit.y,hit.z,true);
-          if(floored(o)){set(o,'down',{downT:downTime(o)+34,vx:0,vy:0});}
-          else knock(o,f.dir,1.05);
-        }
-      }
-      if(f.t>=27){set(f,'idle');}
-      break;}
-
     case 'taunt': f.vx = f.vy = 0; f.fr = f.t % 40 < 24 ? 'tn0' : 'win0'; if (f.t > 44) set(f, 'idle'); break;
     case 'strike': {
       const s = STRIKE[f.kind], tip = s.fr.find(q => q[0] === s.on)[1]; f.fr = frameAt(s.fr, f.t); f.vx = f.t < s.on ? f.dir * .9 : 0; f.vy = 0; if (f.t === s.on) swoosh(f, s.fr[0][1], tip);
@@ -551,7 +515,6 @@ function run(f, o, c) {
   f.fr = 'run' + ((f.t * f.S.spd / 3.4 | 0) % 8); f.vx = f.dir * 2.9 * f.S.spd * (f.whip ? 1.05 : 1); f.vy = f.whip ? clamp(o.y - f.y, -.5, .5) : c.y * .9;
   if(zoneOf(f)&&Math.abs(boundX(f,f.x+f.dir*4)-f.x)<3){return set(f,'idle',{vx:0});}
   if (!zoneOf(f)&&Math.abs(f.x) >= halfW(f.y) - 2 && sign(f.x) === f.dir) { if (f.bounce >= 2) return set(f, 'idle'); return set(f, 'rope', { vx: 0 }); }
-  if (c.a && f.weapon){set(f,'weapon',{fr:'jr0',vx:0,vy:0,struck:false,weaponCharged:false});return;}
   if (c.a && (!f.whip || f.bounce > 0)) { sfx('whiff'); return set(f, f.ch === 'nabi' ? 'dkick' : 'dash', { struck: false }); }
   if (c.b && !f.whip) return set(f, 'grab', { gd: dirOf(c, f) });
   if (!f.whip && (c.c || c.x * f.dir < -.6) && f.t > 8) return set(f, 'idle');
@@ -583,7 +546,6 @@ function beginLock(a,b,g=0) {
 }
 function startLock(a, b) {
   if(!sameZone(a,b))return;
-  if(a.weapon)dropProp(a);if(b.weapon)dropProp(b);
   const adv=b.st==='stun'||(b.st==='run'&&b.whip), wasRun=b.st==='run';
   if(wasRun)return startSeq('toss',a,b);
   if(a.cpu)a.gd=aiMove(a,b);
@@ -662,7 +624,6 @@ const grabId = (f, o, d) => f.ch + '_' + (d === 'n' && isLow(o) ? 'x' : d);
 const at = (ch, fr) => { const a = IMG.at[ch][fr]; if (!a) throw new Error('그림 없음 ' + ch + ' ' + fr); return a; };
 const pX = (ch, fr, i) => at(ch, fr)[6 + i * 2], pZ = (ch, fr, i) => at(ch, fr)[7 + i * 2], airy = (ch, fr) => at(ch, fr)[18];
 function startSeq(id, a, v) {
-  if(a.weapon)dropProp(a);if(v.weapon)dropProp(v);
   if(zoneOf(a)&&!id.startsWith('lift_'))id='knee';
   const s=SEQ[id], a0=snapPose(a), v0=snapPose(v);
   a.dir=sign(v.x-a.x);if(Math.abs(v.x-a.x)<1)a.dir=a0.dir;
@@ -781,7 +742,6 @@ function updateSeq(){
 // ───────── 핀폴 ─────────
 function startPin(a, v) {
   if (v.t < 6||zoneOf(a)||zoneOf(v)) return;
-  if(a.weapon)dropProp(a);if(v.weapon)dropProp(v);
   const a0=snapPose(a),side=sign(a.x-v.x);
   set(a,'pin',{vx:0,vy:0,z:0,front:1,dir:-side,fr:'cover0'});
   set(v,'pinned',{vx:0,vy:0,fr:'pinned'});
@@ -824,8 +784,6 @@ function ai(f) {
     if(gateSide(f)===side&&Math.abs(f.x-tx)<24){c.c=true;c.x=c.y=0;}
     return c;
   }
-  if(zoneOf(f)&&!f.weapon&&nearbyProp(f)&&Math.random()<.05*lv.aggr){c.d=true;return c;}
-  if(f.weapon&&ad<63&&Math.abs(dy)<10){if(f.think<=0){c.a=true;f.think=lv.think;}else f.think--;return c;}
   f.think--;
   const go = (x, y) => { const ex = x - f.x, ey = y - f.y, m = Math.hypot(ex, ey); if (m > 3) { c.x = ex / m; c.y = ey / m; } return m; };
   if (floored(o) || o.st === 'fall') {
@@ -854,7 +812,7 @@ function ai(f) {
 // ───────── 경기 ─────────
 let M = null;
 function newMatch() {
-  M = { round, difficulty, props:newProps(), p: mk(sel, -70, 1, false), e: mk(foes[round], 70, -1, true), lock: null, seq: null, pin: null, over: false, t: 0, stop: 0, shake: 0, cam: 0, cheer: 0, fx: [], rope: [0, 0], msg: null, count: null, banner: null, beam: null, ref: { x: 0, y: 10, fr: 'idle0', slap: 0, dir: 1, w: 0 }, intro: 84, demo: false };
+  M = { round, difficulty, p: mk(sel, -70, 1, false), e: mk(foes[round], 70, -1, true), lock: null, seq: null, pin: null, over: false, t: 0, stop: 0, shake: 0, cam: 0, cheer: 0, fx: [], rope: [0, 0], msg: null, count: null, banner: null, beam: null, ref: { x: 0, y: 10, fr: 'idle0', slap: 0, dir: 1, w: 0 }, intro: 84, demo: false };
   M.p.st = M.e.st = 'taunt'; M.p.t = M.e.t = 0; paused = false; releaseAll(); crowd(.1);
 }
 function tick() {
@@ -946,17 +904,6 @@ function drawRopes(front) {
     rect(x - 5.5, y - 60, 11, 4.5, '#0c0818'); rect(x - 5, y - 59.5, 10, 3.5, '#c88c1c'); rect(x - 5, y - 59.5, 10, 1.5, '#ffe070');
   }
 }
-function propArt(id,x,y,angle,scale=1,spent=false){
- const d=propDef(id);cx.save();cx.translate(hp(x),hp(y));cx.rotate(angle);cx.scale(scale,scale);
- const line=(a,b,c,e,w,col)=>{cx.strokeStyle=col;cx.lineWidth=w;cx.beginPath();cx.moveTo(a,b);cx.lineTo(c,e);cx.stroke();};
- const box=(x,y,w,h,col)=>{cx.fillStyle=col;cx.fillRect(x,y,w,h);};
- if(id==='chair'){box(1,-8,22,16,'#222b3b');box(3,-6,18,12,'#adbaca');box(5,-4,14,8,'#567086');line(4,-8,23,-12,2,'#c7d5df');line(4,8,23,12,2,'#c7d5df');line(1,0,-5,0,3,'#d8e1e8');}
- else if(id==='bat'){line(-3,0,15,0,4,'#785338');line(11,0,38,0,7,d.col);line(14,-2,37,-2,1,'#ffe0a0');line(-4,-2,-4,2,3,'#302a24');}
- else if(id==='stick'){line(-2,0,45,0,4,'#b18b4b');line(7,-1,44,-1,1,'#fff0b0');for(let i=10;i<45;i+=9)line(i,-2,i,2,1,'#7d5836');line(5,-5,5,5,2,'#433c32');}
- else if(id==='bin'){box(0,-12,25,24,'#394a60');box(2,-10,21,20,d.col);for(let i=6;i<24;i+=5)box(i,-9,1,18,'#c7d7e0');box(23,-13,4,26,'#c3cfd8');}
- else if(id==='table'){box(0,-11,34,22,'#4a3025');box(2,-9,30,18,d.col);box(2,-8,30,2,'#d7ab75');line(5,-9,28,9,2,'#55566a');line(5,9,28,-9,2,'#55566a');}
- cx.restore();
-}
 function drawFloor(X,Y0){
  const Y=(y,z)=>Y0(y,z)+FLOOR_DROP;
  // Paint the padded apron/floor beyond the ropes, leaving the original ring.
@@ -966,10 +913,6 @@ function drawFloor(X,Y0){
   for(let y=0;y<DEPTH;y+=20)rect(X(-390),Y(y,0),780,1,'#303744');
   for(let x=-390;x<390;x+=24)rect(X(x),Y(0,0),1,DEPTH,'#303744');
   rect(X(side>0?362:-390),Y(0,0),28,DEPTH,'#344354');cx.restore();
- }
- for(const p of M.props||[]) if(!p.owner&&p.uses>0){
-  const x=X(p.x),y=Y(p.y,1+(p.zone?0:FLOOR_DROP));cx.globalAlpha=.45;disc(x,y,9,'#1e2532');cx.globalAlpha=1;
-  propArt(p.id,x-9,y-5,-.10,.66);if(nearbyProp(M.p)===p)text(propDef(p.id).name,clamp(x,45,L.W-45),y+8,{size:10,al:'c',c:'#ffe888'});
  }
 }
 function damageMarks(f,x,y){
@@ -983,7 +926,6 @@ function damageMarks(f,x,y){
  if(stage>=2)for(const [lx,lz,light] of GEAR[ch]?.[fr]||[])dot(lx,lz,1,1,light?'#fff2cc':'#1e2434');
  if(stage===3){const [fx,fz]=FACE[ch]?.[fr]||head;dot(fx-1,fz+1,3,2,'#b52e3e');dot(fx,fz-1,1,4,'#8d2437');dot(fx+1,fz-2,1,2,'#cc4053');}
 }
-function heldProp(f,X,Y){if(!f.weapon)return;const l=weaponLine(f);propArt(l.def.id,X(l.x),Y(l.y,l.z)+floorDrop(f),Math.atan2(-l.dz,l.dx),.95);}
 function drawFight() {
   const k = Math.max(0, M.shake); M.sx = k ? Math.round(rnd(-k, k) * .25) : 0; M.sy = k ? Math.round(rnd(-k, k) * .35) : 0;
   cx.save(); cx.beginPath(); cx.rect(0, 0, L.W, L.VH); cx.clip();
@@ -996,7 +938,7 @@ function drawFight() {
   const L3 = [{ y: r.y, d: () => sprite('ref', r.fr, X(r.x), Y(r.y, 0), r.dir) }];
   for (const f of [p, e]) L3.push({ y: f.y + (f.front ? .5 : 0), d: () => {
     if (f.safe && f.st === 'idle' && M.t % 4 < 2) cx.globalAlpha = .6; const x = X(f.x + lk + (f.st === 'pinned' || f.st === 'pin' ? wg : 0)), y = Y(f.y, f.z + zoff(f, f.fr))+floorDrop(f); sprite(f.ch, f.fr, x, y, f.dir);
-    if (f.flash > 2) { cx.globalCompositeOperation = 'lighter'; cx.globalAlpha = .55; sprite(f.ch, f.fr, x, y, f.dir); cx.globalCompositeOperation = 'source-over'; } cx.globalAlpha = 1;damageMarks(f,x,y);heldProp(f,X,Y);
+    if (f.flash > 2) { cx.globalCompositeOperation = 'lighter'; cx.globalAlpha = .55; sprite(f.ch, f.fr, x, y, f.dir); cx.globalCompositeOperation = 'source-over'; } cx.globalAlpha = 1;damageMarks(f,x,y);
     if (f.st === 'down' && groggy(f) && f.t > 7) for (let i = 0; i < 3; i++) { const a = M.t * .1 + i * 2.1; twinkle(x + f.dir * pX(f.ch, f.fr, 5) + Math.cos(a) * 12, y - pZ(f.ch, f.fr, 5) - 14 + Math.sin(a) * 3, 3, '#ff9ccc'); }
     if (f.st === 'stun') for (let i = 0; i < 3; i++) { const a = M.t * .12 + i * 2.1; twinkle(x + f.dir * pX(f.ch, f.fr, 5) + Math.cos(a) * 15, y - pZ(f.ch, f.fr, 5) - 13 + Math.sin(a) * 4, 3, '#ffe888'); }
   } });
@@ -1050,18 +992,16 @@ function hud() {
   }
   const area=M.p.st==='cross'?'이동 중':zoneOf(M.p)?'장외':'링 안';
   text(area,W/2,35,{size:10,al:'c',c:zoneOf(M.p)?'#ffcc80':'#b9c8e2'});
-  if(M.p.weapon)text(propDef(M.p.weapon.id).name+' '+M.p.weapon.uses+'/'+propDef(M.p.weapon.id).uses,4,32,{size:10,c:'#ffe888'});
-  if(M.e.weapon)text(propDef(M.e.weapon.id).name+' '+M.e.weapon.uses,W-4,32,{size:10,c:'#ffbc80',al:'r'});
   if (!M.over && !paused) { const x = W / 2 - 9; panel(x, 5, 18, 18, '#241c50'); rect(x + 6, 10, 2, 8, '#fff'); rect(x + 10, 10, 2, 8, '#fff'); ui.push({ id: 'pause', x: x - 13, y: 0, w: 44, h: 36, fn: () => setPause(true) }); }
 }
 // 상황에 따라 바뀌는 버튼 이름
 function labels() {
-  const { p, e } = M, k = M.lock; if (M.seq || p.st === 'dive' || p.st === 'flat'||p.st==='cross'||p.st==='weapon') return ['', '', ''];
+  const { p, e } = M, k = M.lock; if (M.seq || p.st === 'dive' || p.st === 'flat'||p.st==='cross') return ['', '', ''];
   if (M.pin) return M.pin.v === p ? ['탈출', '탈출', '탈출'] : ['', '', '']; if(k&&zoneOf(p))return['무릎차기','잡기','무릎차기'];if (k) return ['무릎차기', isLow(e) && p.gd === 'n' ? '필살기' : '기술', '로프'];
   if (p.st === 'down' || p.st === 'fall' || p.st === 'getup') return ['일어나', '일어나', '일어나']; if (p.st === 'top' || p.st === 'climb') return ['다이빙', '다이빙', '다이빙'];
-  if(p.st==='run')return[p.weapon?'무기':p.S.run,'잡기','멈춤'];
-  if(gateSide(p))return[p.weapon?'무기':'타격','잡기',zoneOf(p)?'복귀':'장외'];
-  if(p.weapon)return['무기','잡기','달리기']; if (floored(e)) return [near(p, e, 46, 20) ? '엘보' : '타격', near(p, e, 46, 20) ? '일으키기' : '잡기', corner(p) ? '코너' : '달리기'];
+  if(p.st==='run')return[p.S.run,'잡기','멈춤'];
+  if(gateSide(p))return['타격','잡기',zoneOf(p)?'복귀':'장외'];
+  if (floored(e)) return [near(p, e, 46, 20) ? '엘보' : '타격', near(p, e, 46, 20) ? '일으키기' : '잡기', corner(p) ? '코너' : '달리기'];
   if(zoneOf(p)&&e.st==='stun'&&near(p,e,60,20))return['타격','잡기','달리기'];
   if (e.st === 'stun' && near(p, e, 60, 20)) return ['타격', isLow(e) && dirOf(padDir(), p) === 'n' ? '필살기' : '기술', '달리기'];
   return ['타격', '잡기', '달리기'];
@@ -1087,16 +1027,13 @@ function disc(x, y, r, c) { // 원은 한 번 그려 재사용
 function hint() { // 세로 화면 맨 아래 한 줄 도움말
   const { p, e } = M; if (M.seq || M.pin || p.st === 'down') return ''; if (M.lock) return zoneOf(p)?'장외에서는 무릎차기로 제압':'스틱으로 기술을 고르고 잡기 연타';
   if(gateSide(p))return zoneOf(p)?'복귀 버튼으로 링에 들어가기':'장외 버튼으로 로프 밖으로 이동';
-  if(p.weapon)return propDef(p.weapon.id).name+' · 타격으로 사용, 내려놓기로 버리기';
-  if(nearbyProp(p))return '줍기 버튼으로 '+propDef(nearbyProp(p).id).name+' 획득';
   if (floored(e)) return groggy(e)&&!zoneOf(p)&&!zoneOf(e) ? '그로기! 폴 버튼으로 3카운트를 노리세요' : '잡기로 일으키거나 엘보로 공격하세요'; if (e.st === 'stun') return '방향 + 잡기로 바로 기술을 쓸 수 있어요'; return isLow(e) ? '지금 잡으면 필살기를 쓸 수 있어요' : '타격 3번이면 상대가 비틀거려요';
 }
-function padSpecialLabel(){const p=M.p;if(p.weapon)return '내려놓기';if(nearbyProp(p))return '줍기';return '폴';}
 function pad() {
   if (L.split) { rect(0, L.VH, L.W, L.H - L.VH, '#1a1430'); if (L.H - L.VH > 200) text(hint(), L.W / 2, L.H - 30, { al: 'c', size: 10, c: '#b8b0e0' }); rect(0, L.VH, L.W, 2, '#f0c048'); rect(0, L.VH + 2, L.W, 2, '#7c1c34'); }
   const a = L.split ? 1 : .62, s = L.stick, q = stickPos || { x: s.x, y: s.y, dx: 0, dy: 0 }; cx.globalAlpha = a * .8; disc(q.x, q.y, s.r + 2, '#0a0818'); disc(q.x, q.y, s.r, '#30265e'); cx.globalAlpha = a; disc(q.x + q.dx, q.y + q.dy, s.r * .48 + 1, '#0a0818'); disc(q.x + q.dx, q.y + q.dy, s.r * .48, stickPos ? '#d0d8e8' : '#9c90d8');
   const lb = labels(), C = { a: ['#c42c3c', '#ff8870', '#5c0c18'], b: ['#e07014', '#ffcc40', '#6c300c'], c: ['#2c5cb0', '#7cb4f0', '#141c44'] }; let i = 0;
-  C.d = ['#b81c6c', '#ffa4d0', '#4c0828']; const po=specialOn();if(po)lb.push(padSpecialLabel());
+  C.d = ['#b81c6c', '#ffa4d0', '#4c0828']; const po=specialOn();if(po)lb.push('폴');
   for (const k of po ? ['a', 'b', 'c', 'd'] : ['a', 'b', 'c']) { const b = L.btn[k], t = lb[i++], on = inp.held[k] || keyHeld(k), dy = on ? 2 : 0, hot = (t === '필살기' || k === 'd') && M.t % 24 < 8; cx.globalAlpha = t ? a : a * .35; disc(b.x, b.y + 2, b.r + 1, '#0a0818'); disc(b.x, b.y + 3, b.r, C[k][2]); disc(b.x, b.y + dy - 1, b.r - 1, hot ? '#fff' : C[k][1]); disc(b.x, b.y + dy, b.r - 2, hot ? '#ffe888' : C[k][0]); cx.globalAlpha = 1; if (t) text(t, b.x, b.y + dy - 9, { al: 'c', size: t.length > 3 ? 10 : 12 }); }
 }
 const keyHeld = k => Object.keys(KEYMAP).some(c => KEYMAP[c] === k && keys.has(c));
@@ -1126,8 +1063,8 @@ function setPause(p) { paused = p; releaseAll(); if (p) crowd(.03); else { crowd
 let scr = 'load', scrT = 0, sel = 'seri', foes = [], round = 0, paused = false, champs = 0;
 function go(s) { scr = s; scrT = 0; paused = false; ui = []; anyTap = null; releaseAll(); if (s === 'select') round = 0; if (s === 'champ') sfx('win'); if (s === 'fight') newMatch(); else crowd(.04); if (s === 'vs' && M && M.over && !M.won) sfx('whiff'); }
 function titleBackdrop(){
-  const w=L.W,h=L.H,im=L.split?IMG.titleDuelTall:IMG.titleDuelWide;
-  const s=L.split?Math.max(w/im.width,h/im.height):(w/h<1.50?Math.min(w/im.width,h/im.height):Math.max(w/im.width,h/im.height));
+  const w=L.W,h=L.H,im=w/h<.9?IMG.titleDuelTall:IMG.titleDuelWide;
+  const s=w/h<.9?Math.max(w/im.width,h/im.height):(w/h<1.50?Math.min(w/im.width,h/im.height):Math.max(w/im.width,h/im.height));
   const dw=im.width*s,dh=im.height*s;
   rect(0,0,w,h,'#090b1c');
   cx.save();cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';
@@ -1172,7 +1109,7 @@ function previewDot(ch,fr,x,y,w,h){
 }
 function drawSelect() {
   const W = L.W, H = L.H, R = ROSTER[sel]; rect(0, 0, W, H, '#1a1430'); rect(0, 0, W, 24, '#7c1c34'); rect(0, 24, W, 2, '#f0c048'); text('선수를 고르세요', W / 2, 4, { al: 'c' });
-  const sp = L.split, s = sp ? 62 : Math.min(100, (W - 14) / 4 | 0), x0 = (W - s * 4 - 9) / 2, oy = sp ? Math.max(0, (H - 470) / 2) | 0 : 0, y0 = (sp ? oy + 36 : 31), fr = scrT % 200 < 130 ? 'idle' + ((scrT / 8 | 0) % 6) : scrT % 200 < 165 ? 'tn0' : 'win0';
+  const sp = L.split, s = sp ? Math.min(88,(W-18)/4|0) : Math.min(100, (W - 14) / 4 | 0), x0 = (W - s * 4 - 9) / 2, oy = sp ? Math.max(0, (H - 470) / 2) | 0 : 0, y0 = (sp ? oy + 36 : 31), fr = scrT % 200 < 130 ? 'idle' + ((scrT / 8 | 0) % 6) : scrT % 200 < 165 ? 'tn0' : 'win0';
   KEYS.forEach((k, i) => {
     const x = x0 + i * (s + 3), y = y0, on = sel === k; rect(x, y, s, s, on ? (scrT % 24 < 14 ? '#fff' : ROSTER[k].col) : '#443878'); selectPortrait(i, x + 2, y + 2, s - 4, s - 4); if (!on) rect(x + 2, y + 2, s - 4, s - 4, 'rgba(26,20,48,.35)');
     text(ROSTER[k].name, x + 5, y + (sp ? s - 18 : 3), { c: ROSTER[k].col }); ui.push({ id: 'c' + k, x, y, w: s, h: s, fn: () => { sel = k; } });
@@ -1180,9 +1117,10 @@ function drawSelect() {
   const stats = (x, y, g) => [['힘', (R.pow - .7) / .5], ['속도', (R.spd - .6) / .65], ['맷집', (R.def - .7) / .55]].forEach(([n, v], i) => { text(n, x, y + i * g, { size: 10 }); for (let j = 0; j < 8; j++) rect(x + 26 + j * 7, y + i * g + 4, 5.5, 6, j < Math.round(clamp(v, .12, 1) * 8) ? R.col : '#3a3068'); });
   if (sp) {
     const y = y0 + s + 8, ph = clamp(H - y - 60, 150, 250); panel(8, y, W - 16, ph, '#241c50', R.col); rect(10, y + 2, W - 20, 20, 'rgba(10,8,24,.5)'); text(R.job + ' ' + R.name, 15, y + 3, { c: R.col }); text(R.age + '세 · ' + R.type, W - 15, y + 3, { al: 'r' });
-    const tx=128,tall=ph>215,artH=tall?130:ph-30;
-    selectPortrait(KEYS.indexOf(sel),12,y+24,112,artH,true);
-    if(tall&&ph-199>30)previewDot(sel,fr,16,y+156,104,ph-199);
+    const tx=Math.min(180,Math.max(128,Math.round(W*.45))),tall=ph>215,artH=tall?130:ph-30;
+    selectPortrait(KEYS.indexOf(sel),12,y+24,tx-18,artH,true);
+    if(W>=430){const dx=Math.max(tx+150,Math.round(W*.65));panel(dx,y+26,W-dx-18,ph-34,'#1b173b',R.col);text('인게임',dx+(W-dx-18)/2,y+30,{size:10,al:'c',c:R.col});previewDot(sel,fr,dx+5,y+48,W-dx-28,ph-62);}
+    else if(tall&&ph-199>30)previewDot(sel,fr,16,y+156,tx-24,ph-199);
      stats(tx, y + 27, 14); text('방향 + 잡기', tx - 1, y + 74, { size: 10, c: '#b8b0e0' }); moveList(sel, tx, y + 90, Math.min(17, (ph - 96) / 5)); if (tall) text('타격 마무리  ' + R.heavy, 15, y + ph - 38, { size: 10 }); if (tall) text('달리기 공격  ' + R.run, 15, y + ph - 22, { size: 10 });
     button('ok', '이 선수로 시작', W / 2 - 80, Math.min(H - 46, y + ph + 9), 160, 38, start, true);
   } else {
@@ -1236,7 +1174,8 @@ function frame(now) {
   if (showFps) { fpsN++; if (now - fpsT > 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; } text(fps + ' FPS', L.W / 2, 24, { size: 10, al: 'c' }); }
 }
 async function boot(state) {
-  layout(); addEventListener('resize', layout); if (window.visualViewport) visualViewport.addEventListener('resize', layout);
+  layout(); let layoutFrame=0; const resize=()=>{if(!layoutFrame)layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;layout();});};
+  addEventListener('resize',resize);if(window.visualViewport){visualViewport.addEventListener('resize',resize);visualViewport.addEventListener('scroll',resize);}if(window.ResizeObserver)new ResizeObserver(resize).observe(stage);
   const bar = p => { rect(0, 0, L.W, L.H, '#0a0818'); rect(L.W / 2 - 61, L.H / 2 - 5, 122, 10, '#6c60a8'); rect(L.W / 2 - 60, L.H / 2 - 4, 120, 8, '#0a0818'); rect(L.W / 2 - 60, L.H / 2 - 4, 120 * p, 8, '#f0c048'); };
   try {
     bar(0); IMG.at = await (await fetch('art/atlas-v5.json')).json(); const files = { ref: 'ref', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2', rosterSelect:'roster-select-v3',titleDuelWide:'title-duel-wide.webp',titleDuelTall:'title-duel-tall.webp' }; for (const k of KEYS) files[k] = k+'-v5'; const names = Object.keys(files); let done = 0;
