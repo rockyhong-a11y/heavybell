@@ -829,15 +829,25 @@ function setPause(p) { paused = p; releaseAll(); if (p) crowd(.03); else { crowd
 // ───────── 화면들 ─────────
 let scr = 'load', scrT = 0, sel = 'seri', foes = [], round = 0, paused = false, champs = 0;
 function go(s) { scr = s; scrT = 0; paused = false; ui = []; anyTap = null; releaseAll(); if (s === 'select') round = 0; if (s === 'champ') sfx('win'); if (s === 'fight') newMatch(); else crowd(.04); if (s === 'vs' && M && M.over && !M.won) sfx('whiff'); }
-function rosterTitleArt(x, y, w, h) {
-  const im = IMG.rosterV2, span = im.width * .5;
-  const sw = Math.min(span, im.height * w / h), sh = sw * h / w;
-  cx.drawImage(im, (span - sw) / 2, 0, sw, sh, x, y, w, h);
+function titleBackdrop(){
+  const w=L.W,h=L.H,im=L.split?IMG.titleDuelTall:IMG.titleDuelWide;
+  const s=L.split?Math.max(w/im.width,h/im.height):(w/h<1.50?Math.min(w/im.width,h/im.height):Math.max(w/im.width,h/im.height));
+  const dw=im.width*s,dh=im.height*s;
+  rect(0,0,w,h,'#090b1c');
+  cx.save();cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';
+  cx.drawImage(im,(w-dw)/2,(h-dh)/2,dw,dh);
+  cx.restore();
+  const shade=cx.createLinearGradient(0,0,0,h);shade.addColorStop(0,'rgba(6,7,17,.32)');shade.addColorStop(.22,'rgba(6,7,17,0)');shade.addColorStop(.68,'rgba(6,7,17,0)');shade.addColorStop(1,'rgba(6,7,17,.80)');cx.fillStyle=shade;cx.fillRect(0,0,w,h);
 }
-function drawTitle() {
-  const W = L.W, H = L.H; rect(0, 0, W, H, '#0a0818'); const lg = IMG.logo;
-  if (L.split) { const ty = H < 420 ? 48 : clamp(H * .2, 60, 120) | 0; rect(0, 0, W, ty + 60, '#14122a'); rosterTitleArt(0, ty, 270, 205); rect(0, ty + 203, W, 3, '#f0c048'); rect(0, ty + 206, W, H, '#1a1430'); cx.drawImage(lg, Math.round((W - lg.width) / 2), ty - 44); text('도트 프로레슬링', W / 2, ty - 44 + lg.height, { al: 'c', c: '#ffe888' }); const y = ty + 206 + (H - ty - 206) * .46; button('start', '경기 시작', W / 2 - 80, y - 34, 160, 40, () => go('select'), true); titleBits(W / 2, y + 16); }
-  else { const iw = Math.min(320, W * .55), left = W - iw; rosterTitleArt(left, 0, iw, 240); for (let i = 0; i < 6; i++) rect(left + i * 4, 0, 4, H, `rgba(10,8,24,${.9 - i * .15})`); const c = left / 2, lw = Math.min(lg.width, left - 12), lh = lg.height * lw / lg.width; cx.drawImage(lg, Math.round(c - lw / 2), 34, lw, lh); text('도트 프로레슬링', c, 34 + lh, { al: 'c', c: '#ffe888' }); button('start', '경기 시작', c - 70, 136, 140, 36, () => go('select'), true); titleBits(c, 182); }
+function drawTitle(){
+  const W=L.W,H=L.H,lg=IMG.logo;titleBackdrop();
+  const lw=Math.min(L.split?W*.78:W*.29,218),lh=lg.height*lw/lg.width;
+  const ly=L.split?clamp(H*.023,9,16):7;
+  cx.drawImage(lg,hp((W-lw)/2),ly,lw,lh);
+  text('도트 프로레슬링',W/2,ly+lh+4,{al:'c',c:'#ffe888'});
+  const bw=Math.min(180,W*.68),by=H-(L.split?106:83);
+  button('start','경기 시작',W/2-bw/2,by,bw,38,()=>go('select'),true);
+  titleBits(W/2,H-37);
 }
 function titleBits(c, y) {
   const fs = document.fullscreenEnabled && matchMedia('(pointer:coarse)').matches; button('mute', mute ? '소리 켜기' : '소리 끄기', fs ? c - 72 : c - 36, y, 72, 30, () => setMute(!mute));
@@ -909,8 +919,8 @@ async function boot(state) {
   layout(); addEventListener('resize', layout); if (window.visualViewport) visualViewport.addEventListener('resize', layout);
   const bar = p => { rect(0, 0, L.W, L.H, '#0a0818'); rect(L.W / 2 - 61, L.H / 2 - 5, 122, 10, '#6c60a8'); rect(L.W / 2 - 60, L.H / 2 - 4, 120, 8, '#0a0818'); rect(L.W / 2 - 60, L.H / 2 - 4, 120 * p, 8, '#f0c048'); };
   try {
-    bar(0); IMG.at = await (await fetch('art/atlas-v4.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2', rosterSelect:'roster-select-v3' }; for (const k of KEYS) files[k] = k === 'magma' ? k+'-v3' : k+'-v4'; const names = Object.keys(files); let done = 0;
-    await Promise.all(names.map(n => new Promise((ok, no) => { const i = new Image(); i.onload = () => { IMG[n] = i; bar(++done / names.length); ok(); }; i.onerror = () => no(new Error(n)); i.src = 'art/' + files[n] + '.png'; })));
+    bar(0); IMG.at = await (await fetch('art/atlas-v5.json')).json(); const files = { ref: 'ref', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2', rosterSelect:'roster-select-v3',titleDuelWide:'title-duel-wide.webp',titleDuelTall:'title-duel-tall.webp' }; for (const k of KEYS) files[k] = k+'-v5'; const names = Object.keys(files); let done = 0;
+    await Promise.all(names.map(n => new Promise((ok, no) => { const i = new Image(); i.onload = () => { IMG[n] = i; bar(++done / names.length); ok(); }; i.onerror = () => no(new Error(n)); i.src = 'art/' + files[n] + (files[n].endsWith('.webp')?'':'.png'); })));
     buildColliders();
   } catch (err) { bar(0); text('그림을 불러오지 못했어요. 새로고침해 주세요.', L.W / 2, L.H / 2 + 12, { al: 'c', size: 10 }); return; }
   if (document.fonts) { const ld = Promise.all(Object.values(FONT).map(f => document.fonts.load(f, '가'))).then(() => tcache.clear()).catch(() => {}); await Promise.race([ld, new Promise(r => setTimeout(r, 2500))]); }
