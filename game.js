@@ -39,10 +39,16 @@ function layout() {
   } else {
     L.split = false; L.H = 240; L.W = clamp(Math.round(240 * a), 300, 640); L.VH = 240; L.bgY = 108;
   }
-  const scale = clamp(2 * Math.ceil(Math.min(w / L.W, h / L.H) * Math.min(devicePixelRatio || 1, 3) / 2), 2, 8);
-  cv.width = L.W * scale; cv.height = L.H * scale; cx.setTransform(scale, 0, 0, scale, 0, 0); cx.imageSmoothingEnabled = false;
+  // Match the backing buffer to the visible device pixels instead of rendering
+  // at an even integer scale and letting the browser downsample it a second time.
   const s = Math.min(w / L.W, h / L.H);
-  cv.style.width = Math.floor(L.W * s) + 'px'; cv.style.height = Math.floor(L.H * s) + 'px';
+  const cssW = Math.floor(L.W * s), cssH = Math.floor(L.H * s);
+  const dpr = Math.min(devicePixelRatio || 1, 4096 / Math.max(cssW, cssH), Math.sqrt(8388608 / (cssW * cssH)));
+  const pixelW = Math.max(1, Math.round(cssW * dpr)), pixelH = Math.max(1, Math.round(cssH * dpr));
+  if (cv.width !== pixelW || cv.height !== pixelH) { cv.width = pixelW; cv.height = pixelH; }
+  cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
+  cx.setTransform(pixelW / L.W, 0, 0, pixelH / L.H, 0, 0);
+  cx.imageSmoothingEnabled = false;
   const W = L.W, H = L.H;
   if (L.split) {
     const zh = H - L.VH, k = Math.min(1, zh / 170), cy = L.VH + zh * .50;
@@ -232,13 +238,43 @@ function buildColliders() {
     const img = IMG[ch], c = document.createElement('canvas');
     c.width = img.width; c.height = img.height;
     const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
-    const pixels = g.getImageData(0, 0, c.width, c.height).data;
+    const im = g.getImageData(0, 0, c.width, c.height), pixels = im.data;
     const m = COLLIDER[ch] = {};
+    // One-time, sprite-only clarity filter: contrast, saturation and luminance
+    // edge enhancement. Read neighbours from the unfiltered original and only
+    // from this frame's opaque pixels; never sharpen transparent padding.
+    const luma = new Uint8Array(c.width * c.height);
+    for (let k = 0, n = 0; k < pixels.length; k += 4, n++) {
+      if (pixels[k+3]) luma[n] = Math.round(pixels[k]*.2126 + pixels[k+1]*.7152 + pixels[k+2]*.0722);
+    }
+    const stride = c.width;
     for (const [fr, a] of Object.entries(IMG.at[ch])) {
       const [x,y,w,h] = a, bits = new Uint8Array(w*h);
-      for (let j=0;j<h;j++) for (let i=0;i<w;i++) bits[j*w+i] = pixels[((y+j)*c.width+x+i)*4+3] >= 180 ? 1 : 0;
+      for (let j=0;j<h;j++) for (let i=0;i<w;i++) {
+        const n = (y+j)*stride+x+i, k = n*4, alpha = pixels[k+3];
+        bits[j*w+i] = alpha >= 180 ? 1 : 0;
+        if (!alpha) continue;
+        const l = luma[n];
+        let sum = 0, count = 0;
+        // Mask-aware four-neighbour unsharp kernel, with no coloured halo.
+        if (i>0 && pixels[k-4+3]>=180) { sum+=luma[n-1]; count++; }
+        if (i<w-1 && pixels[k+4+3]>=180) { sum+=luma[n+1]; count++; }
+        if (j>0 && pixels[k-stride*4+3]>=180) { sum+=luma[n-stride]; count++; }
+        if (j<h-1 && pixels[k+stride*4+3]>=180) { sum+=luma[n+stride]; count++; }
+        const detail = count ? clamp((l-sum/count)*.92,-34,34) : 0;
+        const contour = count < 4 && alpha>=180 ? -6 : 0;
+        const tone = clamp(l+(l-115)*.20*(1-Math.abs(l-128)/256)+4+detail+contour,3,252);
+        // Compress chroma at the gamut boundaries to retain skin-tone gradient
+        // and costume highlights instead of clipping channels to black/white.
+        const hi = Math.max(pixels[k],pixels[k+1],pixels[k+2])-l;
+        const lo = l-Math.min(pixels[k],pixels[k+1],pixels[k+2]);
+        const sat = Math.min(1.23,hi>0?(252-tone)/hi:1.23,lo>0?(tone-3)/lo:1.23);
+        for (let b=0;b<3;b++) pixels[k+b] = tone+(pixels[k+b]-l)*sat;
+      }
       m[fr] = { w,h,bits };
     }
+    g.putImageData(im, 0, 0);
+    IMG[ch] = c; // Cache result once; no per-frame filter or extra compositing pass.
   }
 }
 function solidLocal(ch, fr, x, z) {
@@ -620,8 +656,12 @@ function text(s, x, y, { c = '#fff', o = '#14081c', size = 12, al = 'l' } = {}) 
 const rect = (x, y, w, h, c) => { cx.fillStyle = c; cx.fillRect(hp(x), hp(y), hp(w), hp(h)); };
 function sprite(ch, fr, x, y, dir) { // 발 기준점에 그리기
   const a = at(ch, fr), w = a[2] / 2, h = a[3] / 2; x = hp(x); y = hp(y);
-  if (dir < 0) { cx.save(); cx.translate(x, y); cx.scale(-1, 1); cx.drawImage(IMG[ch], a[0], a[1], a[2], a[3], a[4] / 2, a[5] / 2, w, h); cx.restore(); }
-  else cx.drawImage(IMG[ch], a[0], a[1], a[2], a[3], x + a[4] / 2, y + a[5] / 2, w, h);
+  const sx=cv.width/L.W, sy=cv.height/L.H;
+  const left=x+(dir<0?-(a[4]+a[2])/2:a[4]/2), top=y+a[5]/2;
+  const dx=Math.round(left*sx)/sx, dy=Math.round(top*sy)/sy;
+  const dw=Math.round((left+w)*sx)/sx-dx, dh=Math.round((top+h)*sy)/sy-dy;
+  if (dir < 0) { cx.save(); cx.translate(dx+dw,dy); cx.scale(-1,1); cx.drawImage(IMG[ch], a[0],a[1],a[2],a[3], 0,0,dw,dh); cx.restore(); }
+  else cx.drawImage(IMG[ch], a[0],a[1],a[2],a[3],dx,dy,dw,dh);
 }
 function panel(x, y, w, h, bg = '#1c1640', bd = '#6c60a8') { rect(x, y, w, h, '#0a0818'); rect(x + 1, y + 1, w - 2, h - 2, bd); rect(x + 2, y + 2, w - 4, h - 4, bg); }
 function button(id, label, x, y, w, h, fn, main) {
