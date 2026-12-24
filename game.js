@@ -754,12 +754,40 @@ function frame(now) {
   ui = []; if (scr === 'fight') drawFight(); else if (scr === 'title') drawTitle(); else if (scr === 'select') drawSelect(); else if (scr === 'vs') drawVs(); else if (scr === 'champ') drawChamp();
   if (showFps) { fpsN++; if (now - fpsT > 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; } text(fps + ' FPS', L.W / 2, 24, { size: 10, al: 'c' }); }
 }
+// Generated appearance layers are registered to the original atlas grid.
+// Gameplay still uses the original boxes, anchors and joint coordinates.
+// The original silhouette masks each appearance layer to prevent adjacent-frame bleed.
+const FIGHT_ART = {
+  seri:  [1262 / 1536, 1246 / 1515, 0, 0],
+  halla: [1100 / 1536, 1429 / 1995, 0, 0],
+  nabi:  [1254 / 1648, 1254 / 1648, 56 * 1254 / 1648, 12 * 1254 / 1648],
+  magma: [1254 / 2032, 1254 / 2032, 248 * 1254 / 2032, 16 * 1254 / 2032]
+};
+function composeFightArt() {
+  for (const k of KEYS) {
+    const base = IMG[k], art = IMG[k + 'V2'];
+    if (!base || !art) continue;
+    const [sx, sy, dx, dy] = FIGHT_ART[k];
+    const c = document.createElement('canvas');
+    c.width = base.width; c.height = base.height;
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(base, 0, 0);
+    g.drawImage(art, -dx / sx, -dy / sy, art.width / sx, art.height / sy);
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(base, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    IMG[k] = c;
+    delete IMG[k + 'V2'];
+  }
+}
 async function boot(state) {
   layout(); addEventListener('resize', layout); if (window.visualViewport) visualViewport.addEventListener('resize', layout);
   const bar = p => { rect(0, 0, L.W, L.H, '#0a0818'); rect(L.W / 2 - 61, L.H / 2 - 5, 122, 10, '#6c60a8'); rect(L.W / 2 - 60, L.H / 2 - 4, 120, 8, '#0a0818'); rect(L.W / 2 - 60, L.H / 2 - 4, 120 * p, 8, '#f0c048'); };
   try {
-    bar(0); IMG.at = await (await fetch('art/atlas.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2' }; for (const k of KEYS) files[k] = k; const names = Object.keys(files); let done = 0;
+    bar(0); IMG.at = await (await fetch('art/atlas.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2' }; for (const k of KEYS) { files[k] = k; files[k + 'V2'] = k + '-v2'; } const names = Object.keys(files); let done = 0;
     await Promise.all(names.map(n => new Promise((ok, no) => { const i = new Image(); i.onload = () => { IMG[n] = i; bar(++done / names.length); ok(); }; i.onerror = () => no(new Error(n)); i.src = 'art/' + files[n] + '.png'; })));
+    composeFightArt();
   } catch (err) { bar(0); text('그림을 불러오지 못했어요. 새로고침해 주세요.', L.W / 2, L.H / 2 + 12, { al: 'c', size: 10 }); return; }
   if (document.fonts) { const ld = Promise.all(Object.values(FONT).map(f => document.fonts.load(f, '가'))).then(() => tcache.clear()).catch(() => {}); await Promise.race([ld, new Promise(r => setTimeout(r, 2500))]); }
   if (state && ROSTER[state.sel]) { sel = state.sel; mute = !!state.mute; if (Array.isArray(state.foes) && state.foes.length === 3 && state.round < 3) { foes = state.foes; round = state.round; } }
