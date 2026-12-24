@@ -39,7 +39,8 @@ function layout() {
   } else {
     L.split = false; L.H = 240; L.W = clamp(Math.round(240 * a), 300, 640); L.VH = 240; L.bgY = 108;
   }
-  cv.width = L.W * 2; cv.height = L.H * 2; cx.setTransform(2, 0, 0, 2, 0, 0); cx.imageSmoothingEnabled = false;
+  const scale = clamp(2 * Math.ceil(Math.min(w / L.W, h / L.H) * Math.min(devicePixelRatio || 1, 3) / 2), 2, 8);
+  cv.width = L.W * scale; cv.height = L.H * scale; cx.setTransform(scale, 0, 0, scale, 0, 0); cx.imageSmoothingEnabled = false;
   const s = Math.min(w / L.W, h / L.H);
   cv.style.width = Math.floor(L.W * s) + 'px'; cv.style.height = Math.floor(L.H * s) + 'px';
   const W = L.W, H = L.H;
@@ -224,6 +225,70 @@ const tipX = (f, fr) => pX(f.ch, fr, 1), tipZ = (f, fr) => pZ(f.ch, fr, 1) + zof
 const AIR = { fb1: 14, splash: 12, ra0: 40, ra1: 44 }; // 공중 그림이 경기 중 쓰일 때의 기본 몸 중심 높이
 const zoff = (f, fr) => airy(f.ch, fr) && f.st !== 'seq' ? (AIR[fr] || 48) - pZ(f.ch, fr, 2) : 0;
 function swoosh(f, a, b) { const p = [a, b].map(q => [f.x + f.dir * tipX(f, q), f.z + tipZ(f, q)]); M.fx.push({ x: p[1][0], y: f.y + 2, z: p[1][1], sx: p[0][0], sz: p[0][1], vx: 0, vz: 0, g: 0, t: 0, l: 10, sw: 1 }); }
+// Pose-space collision: the same atlas rectangle, anchor, mirror and airborne offset as sprite().
+const COLLIDER = {};
+function buildColliders() {
+  for (const ch of KEYS) {
+    const img = IMG[ch], c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+    const pixels = g.getImageData(0, 0, c.width, c.height).data;
+    const m = COLLIDER[ch] = {};
+    for (const [fr, a] of Object.entries(IMG.at[ch])) {
+      const [x,y,w,h] = a, bits = new Uint8Array(w*h);
+      for (let j=0;j<h;j++) for (let i=0;i<w;i++) bits[j*w+i] = pixels[((y+j)*c.width+x+i)*4+3] >= 180 ? 1 : 0;
+      m[fr] = { w,h,bits };
+    }
+  }
+}
+function solidLocal(ch, fr, x, z) {
+  const a = at(ch,fr), m = COLLIDER[ch]?.[fr];
+  if (!m) return false;
+  const i = Math.floor(2*x-a[4]), j = Math.floor(-2*z-a[5]);
+  return i>=0 && j>=0 && i<m.w && j<m.h && !!m.bits[j*m.w+i];
+}
+// Snap an authored joint/contact marker to actual visible pixels near the marker.
+function contactMarker(f, fr, joint=1) {
+  let x=pX(f.ch,fr,joint), z=pZ(f.ch,fr,joint);
+  if (!solidLocal(f.ch,fr,x,z)) {
+    let best=Infinity, pos=null;
+    for (let dz=-8;dz<=8;dz++) for(let dx=-8;dx<=8;dx++) {
+      const d=dx*dx+dz*dz;
+      if (d<best && solidLocal(f.ch,fr,x+dx,z+dz)) { best=d; pos=[x+dx,z+dz]; }
+    }
+    if(pos) [x,z]=pos;
+  }
+  return {x:f.x+f.dir*x,z:f.z+zoff(f,fr)+z};
+}
+function visibleAt(f, x, screenY) {
+  return solidLocal(f.ch,f.fr,(x-f.x)*f.dir,f.y-screenY-f.z-zoff(f,f.fr));
+}
+function poseContact(f,o,fr,{joint=1,depth=10,radius=3,segment=.24}={}) {
+  if (Math.abs(f.y-o.y)>depth || (o.x-f.x)*f.dir<-5) return null;
+  const tip=contactMarker(f,fr,joint), chest=contactMarker(f,fr,4);
+  // Distal limb segment only; the attacker's torso is not a damage hitbox.
+  for(let t=0;t<=segment+1e-8;t+=.06) {
+    const x=tip.x+(chest.x-tip.x)*t, sy=f.y-(tip.z+(chest.z-tip.z)*t);
+    if(!solidLocal(f.ch,fr,(x-f.x)*f.dir,f.y-sy-f.z-zoff(f,fr))) continue;
+    for(let d=0;d<=radius;d++) for(let dy=-d;dy<=d;dy++) for(let dx=-d;dx<=d;dx++) {
+      if(dx*dx+dy*dy>d*d || !visibleAt(o,x+dx,sy+dy)) continue;
+      return {x:x+dx,y:o.y,z:o.y-sy-dy};
+    }
+  }
+  return null;
+}
+// For downed attacks the visible elbow/body landing pose must overlap a target pixel.
+function landingContact(f,o,fr,depth=12) {
+  if(Math.abs(f.y-o.y)>depth) return null;
+  const a=at(f.ch,fr);
+  for(let j=0;j<a[3];j+=4) for(let i=0;i<a[2];i+=4) {
+    const x=(i+a[4])/2,z=-(j+a[5])/2;
+    if(!solidLocal(f.ch,fr,x,z)) continue;
+    const wx=f.x+f.dir*x, sy=f.y-f.z-zoff(f,fr)-z;
+    if(visibleAt(o,wx,sy)) return {x:wx,y:o.y,z:o.y-sy};
+  }
+  return null;
+}
 const corner = f => POSTS.find(p => Math.abs(f.x - p[0] * .93) < 34 && Math.abs(f.y - p[1]) < 26);
 
 function control(f, c) { // 평상시 조작
@@ -255,9 +320,9 @@ function update(f, c) {
     case 'taunt': f.vx = f.vy = 0; f.fr = f.t % 40 < 24 ? 'tn0' : 'win0'; if (f.t > 44) set(f, 'idle'); break;
     case 'strike': {
       const s = STRIKE[f.kind], tip = s.fr.find(q => q[0] === s.on)[1]; f.fr = frameAt(s.fr, f.t); f.vx = f.t < s.on ? f.dir * .9 : 0; f.vy = 0; if (f.t === s.on) swoosh(f, s.fr[0][1], tip);
-      if (!f.struck && f.t >= s.on && f.t < s.off && upright(o) && !o.safe && ahead(f, o, tipX(f, tip) + 12)) {
-        f.struck = true; hurt(f, o, s.dmg); o.dir = -f.dir; const gap = tipX(f, tip) + 2, h = halfW(o.y); o.x = clamp(f.x + f.dir * Math.max(gap, Math.abs(o.x - f.x)), -h, h); // 주먹 끝에 닿는 거리로 맞춘다
-        impact(f.x + f.dir * tipX(f, tip), Math.max(f.y, o.y) + 1, tipZ(f, tip), s.big); o.vx = f.dir * (s.big ? 1.6 : .9);
+      if (!f.struck && f.t >= s.on && f.t < s.off && upright(o) && !o.safe && (f.contact = poseContact(f,o,f.fr))) {
+        f.struck = true; hurt(f, o, s.dmg); o.dir = -f.dir; f.vx = 0;
+        impact(f.contact.x, f.contact.y, f.contact.z, s.big); o.vx = f.dir * (s.big ? 1.6 : .9);
         if (o.st === 'run' && s.big) knock(o, f.dir);
         else if (s.big) { if (o.hp < 45 && Math.random() < .5) knock(o, f.dir); else { set(o, 'stun', { len: 78 }); o.fr = 'hh1'; } }
         else { set(o, 'hit', { gut: false, len: 16 }); o.fr = 'hh0'; }
@@ -268,13 +333,13 @@ function update(f, c) {
     case 'stun': f.fr = f.t < 12 ? 'hh1' : 'dz' + ((f.t / 9 | 0) % 4); f.vx *= .8; f.vy = 0; if (c.taps) f.len -= 5 * c.taps; if (f.t >= f.len) set(f, 'idle', { safe: 14 }); break;
     case 'grab':
       f.fr = f.t < 4 ? 'wh0' : f.t < 14 ? 'lock0' : 'lock2'; f.vx = f.t < 11 ? f.dir * 1.6 : 0;
-      if (f.t >= 4 && f.t < 13 && upright(o) && !o.safe && ahead(f, o, 44)) { startLock(f, o); break; }
+      if (f.t >= 4 && f.t < 13 && upright(o) && !o.safe && poseContact(f,o,f.fr,{joint:0,depth:10,radius:4,segment:.18})) { startLock(f, o); break; }
       if (f.t > 26) set(f, 'idle'); break;
     case 'run': run(f, o, c); break;
     case 'rope': f.fr = 'rope'; f.vx = 0; if (f.t === 1) { sfx('rope'); M.rope[f.x > 0 ? 1 : 0] = 14; } if (f.t > 9) { f.dir = -f.dir; const w = f.whip; f.bounce++; set(f, 'run', { whip: w }); } break;
     case 'dash': { // 달려들며 치는 기술: 래리어트, 니킥
       const kn = f.ch === 'seri', on = f.t >= 5 && f.t < 16; f.fr = f.t < 5 ? 'ra0' : f.t < 18 ? 'ra1' : kn ? 'up2' : 'jr1'; if (f.t === 5) swoosh(f, 'ra0', 'ra1'); f.vx = f.dir * (f.t < 14 ? 3.2 * f.S.spd : 1); f.z = kn ? Math.max(0, 14 * Math.sin(Math.min(1, f.t / 18) * Math.PI)) : 0; runHit(f, o, 14, on); if (f.t > 26) set(f, 'idle', { z: 0 }); break; }
-    case 'dkick': f.fr = f.t < 6 ? 'ra0' : f.t < 20 ? 'ra1' : 'fb1'; f.vx = f.dir * 3.4; f.z = 30 * Math.sin(Math.min(1, f.t / 24) * Math.PI) - 34 * Math.max(0, f.t / 24 - .4); runHit(f, o, 14, f.t > 5 && f.t < 20);
+    case 'dkick': f.fr = f.t < 6 ? 'ra0' : f.t < 20 ? 'ra1' : 'fb1'; f.vx = f.dir * 3.4; f.z = Math.max(0, 30 * Math.sin(Math.min(1, f.t / 24) * Math.PI) - 34 * Math.max(0, f.t / 24 - .4)); runHit(f, o, 14, f.t > 5 && f.t < 20);
       if (f.t >= 24) { f.z = 0; sfx('slam'); set(f, 'down', { vx: 0, downT: 18, dir: f.dir }); } break;
     case 'fall':
       f.fr = f.vz > .9 ? 'fb0' : 'fb1'; f.z += f.vz; f.vz -= .24; f.y = clamp(f.y, 3, DEPTH - 3);
@@ -284,7 +349,7 @@ function update(f, c) {
     case 'getup': f.vx = f.vy = 0; f.fr = f.t < 8 ? 'up0' : f.t < 17 ? 'up1' : 'up2'; if (f.t > 23) set(f, 'idle', { safe: 10, plan: '' }); break;
     case 'elbow':
       f.fr = f.t < 6 ? 'top' : f.t < 20 ? 'eb0' : 'eb1'; f.z = f.t < 6 ? 0 : f.t < 20 ? 20 * Math.sin((f.t - 6) / 14 * Math.PI) : 0; f.vx = f.vy = 0; f.front = 1;
-      if (f.t === 20) { sfx('slam'); M.shake = 6; if (floored(o) && near(f, o, 46, 20)) { hurt(f, o, 7); impact(o.x, o.y + 1, 14, true); o.downT += 16; set(o, 'down', { downT: o.downT - o.t }); } }
+      if (f.t === 20) { sfx('slam'); M.shake = 6; const contact = floored(o) && landingContact(f,o,'eb1'); if (contact) { hurt(f, o, 7); impact(contact.x, contact.y, contact.z, true); o.downT += 16; set(o, 'down', { downT: o.downT - o.t }); } }
       if (f.t > 38) set(f, 'idle'); break;
     case 'climb': {
       const k = clamp(f.t / 26, 0, 1), px = f.post[0] * .97, py = f.post[1] ? DEPTH - 4 : 2; f.x = f.sx + (px - f.sx) * k; f.y = f.sy + (py - f.sy) * k; f.z = 56 * k * k; f.vx = f.vy = 0; f.fr = k < .85 ? 'climb' + ((f.t / 6 | 0) % 2) : 'top'; f.dir = f.post[0] < 0 ? 1 : -1;
@@ -295,7 +360,7 @@ function update(f, c) {
     case 'dive': {
       const k = f.t / 34; f.x = f.sx + (f.tx - f.sx) * k; f.y = f.sy + (f.ty - f.sy) * k; f.z = 56 * (1 - k) + 44 * Math.sin(k * Math.PI); f.fr = f.t < 7 ? 'eb0' : 'splash'; if (f.t < 7) f.z = 56 + f.t; f.front = 1; f.vx = f.vy = 0;
       if (f.t >= 34) {
-        f.z = 0; const hit = (floored(o) || upright(o)) && near(f, o, 44, 22); thud(f.x, f.y, hit);
+        f.z = 0; f.fr = 'flat'; const hit = (floored(o) || upright(o)) && landingContact(f,o,f.fr); thud(f.x, f.y, !!hit);
         if (hit) { hurt(f, o, 17); if (floored(o)) { o.downT += 40; } else knock(o, f.dir); say('다이빙 성공!', '#ffe888'); set(f, 'flat', { len: 22 }); }
         else { hurt(o, f, 7); say('빗나갔다!', '#b8cae2'); set(f, 'flat', { len: 60 }); }
       } break; }
@@ -316,8 +381,9 @@ function run(f, o, c) {
   if (f.whip && f.bounce && f.t > 46) return set(f, 'idle');
 }
 function runHit(f, o, dmg, on) {
-  if (!on || f.struck || !upright(o) || o.safe || !ahead(f, o, tipX(f, 'ra1') + 10, 19)) return;
-  f.struck = true; const counter = o.st === 'run' && o.dir === -f.dir; hurt(f, o, counter ? dmg + 3 : dmg); impact(f.x + f.dir * tipX(f, 'ra1'), Math.max(f.y, o.y) + 1, f.z + tipZ(f, 'ra1'), true); knock(o, f.dir, counter ? 1.35 : 1.15); sfx('cheer'); M.cheer = 50;
+  if (!on || f.struck || !upright(o) || o.safe) return;
+  const contact = poseContact(f,o,f.fr,{radius:4,depth:10,segment:.24}); if (!contact) return;
+  f.struck = true; f.vx = 0; const counter = o.st === 'run' && o.dir === -f.dir; hurt(f, o, counter ? dmg + 3 : dmg); impact(contact.x,contact.y,contact.z,true); knock(o, f.dir, counter ? 1.35 : 1.15); sfx('cheer'); M.cheer = 50;
   if (counter) say('카운터!', '#ffe888');
 }
 
@@ -344,7 +410,10 @@ function updateLock(ci) { // g>0 이면 lock.a 우세
     if (f.cpu && !M.demo) p += LEVEL[M.round].push * (.7 + .6 * Math.random()); else if (c) { p += c.taps * .135 * (.9 + .1 * f.S.pow); if (c.a) f.want = 'a'; if (c.b) f.want = 'b'; if (c.c) f.want = 'c'; f.gd = dirOf(c, f); }
     k.g += s * p;
   }
-  const j = Math.round(k.g * 5) * a.dir; a.fr = 'lock' + ((k.t / 8 | 0) % 4); b.fr = 'lock' + ((k.t / 8 + 2 | 0) % 4); k.jx = j + (k.t % 4 < 2 ? 1 : 0);
+  const j = Math.round(k.g * 5) * a.dir; a.fr = 'lock' + ((k.t / 8 | 0) % 4); b.fr = 'lock' + ((k.t / 8 + 2 | 0) % 4);
+  const mid=(a.x+b.x)/2, gap=clamp((pX(a.ch,a.fr,0)+pX(b.ch,b.fr,4)+pX(b.ch,b.fr,0)+pX(a.ch,a.fr,4))/2,28,62);
+  a.x=mid-a.dir*gap/2; b.x=mid-b.dir*gap/2;
+  k.jx = j + (k.t % 4 < 2 ? 1 : 0);
   if (Math.abs(k.g) >= 1 || k.t > 170) {
     M.lock = null;
     if (Math.abs(k.g) < .08) { for (const f of [a, b]) set(f, 'hit', { len: 16, vx: -f.dir * 2.4 }); return; }
@@ -370,7 +439,7 @@ const SEQ = {
   // 세리: 체조로 다진 유연한 던지기
   seri_n: { name: '회전 암드래그', dmg: 12, hit: 36, end: 56, k: [F(0,'ad0','vb0',40), F(9,'ad0','vt10',18,54,{f:1}), F(15,'ad1','vt8',2,66,G), F(22,'ad1','vt6',-20,58), F(29,'ad1','vt4',-40,34), F(36,'ad1','bump',-56), F(46,'kneel','bump',-56)] },
   seri_f: { name: '브리지 수플렉스', dmg: 15, hit: 48, end: 82, get: 1, k: [H(0,'su0','vb1',4,3,14,-6), H(10,'su0','vt9',0,2,6,4), H(16,'su1','vt8',0,2,6,2), H(24,'su1','vt7',0,2,2,4), H(34,'arch','vt6',0,2,-2,2), H(41,'bridge','vt5',0,2,-10,-4), F(48,'bridge','bump',-62)] },
-  seri_b: { name: '저먼 수플렉스', dmg: 16, hit: 38, end: 86, get: 1, k: [H(0,'gs0','hb0',0,2,2,0,{vd:1,f:1}), H(10,'gs0','vh0',0,2,2,4,B), H(18,'arch','vt1',0,2,6,2,B), H(24,'arch','vt3',0,2,0,2,B), H(31,'bridge','vt4',0,2,-6,2,B), H(38,'bridge','vt6',0,2,-8,2,B), F(50,'bridge','bump',-70,0,B)] },
+  seri_b: { name: '저먼 수플렉스', dmg: 16, hit: 50, end: 86, get: 1, k: [H(0,'gs0','hb0',0,2,2,0,{vd:1,f:1}), H(10,'gs0','vh0',0,2,2,4,B), H(18,'arch','vt1',0,2,6,2,B), H(24,'arch','vt3',0,2,0,2,B), H(31,'bridge','vt4',0,2,-6,2,B), H(38,'bridge','vt6',0,2,-8,2,B), F(50,'bridge','bump',-70,0,B)] },
   seri_v: { name: '시저스 휩', dmg: 13, hit: 46, end: 62, get: 1, k: [F(0,'ms0','vb0',40), F(7,'hs0','hh0',44,0,{w:78,m:-4}), F(16,'hs0','hb0',42,0,{w:76,m:-2}), F(22,'hs1','vt10',30,50,{w:58,m:14}), F(30,'hs1','vt8',8,54,{w:50,m:22}), F(38,'vt11','vt5',-22,38,{w:48,m:26}), F(46,'kneel','bump',-46,0,{m:28,ad:-1})] },
   seri_x: { fin: true, dmg: 27, hit: 98, end: 118, get: 1, star: 14, k: [F(0,'hv0','dz0',46), F(8,'hv1','dz1',46), F(14,'hv2','hh1',46,0,{ev:'big'}), F(20,'hv2','fb0',56), F(26,'hv3','fb1',64,24), F(34,'idle0','bump',72,0,{ev:'thud'}), F(44,'tn0','down0',72), F(58,'ms0','down1',72,0,G), F(66,'ms1','down1',72,0,{w:88,m:14,f:0}), F(74,'ms2','down1',72,0,{w:116,m:34}), F(84,'vt8','down1',72,0,{w:98,m:54}), F(91,'splash','down1',72,0,{w:52,m:68,ad:1}), F(98,'flat','bump',72,0,{m:74})] },
   // 한라: 샅바를 잡고 뽑아 드는 씨름 기술
@@ -382,7 +451,7 @@ const SEQ = {
   // 나비: 몸을 날려 감아 던지는 공중 기술
   nabi_n: { name: '목감아 던지기', dmg: 12, hit: 36, end: 56, k: [H(0,'sm0','vb0',0,3,0,-8,{ad:-1}), H(10,'sm0','vt10',0,3,0,0), F(17,'sm1','vt8',4,58), F(24,'sm1','vt6',-20,54), F(30,'sm1','vt4',-40,32), F(36,'sm1','bump',-56), F(46,'kneel','bump',-56)] },
   nabi_f: { name: '허리케인라나', dmg: 15, hit: 58, end: 78, get: 1, k: [F(0,'top','lock0',42), F(6,'eb0','hh0',40,0,{w:30,m:8}), F(13,'hr0','hb0',42,0,{w:92,m:26}), F(26,'hr1','hb0',42,0,{w:80,m:24}), F(34,'hr1','vb1',38,0,{w:62,m:20}), F(40,'hr2','vt9',26,44,{w:52,m:18}), F(47,'hr2','vt7',-2,48,{w:48,m:20}), F(53,'vt10','vt5',-26,32,{w:30,m:24}), F(58,'kneel','bump',-42,0,{m:28,ad:-1})] },
-  nabi_b: { name: '회오리 DDT', dmg: 16, hit: 46, end: 68, get: 1, k: [F(0,'top','vb0',42), F(6,'td0','vb0',42,0,{w:66,m:20}), F(13,'td1','vb0',42,0,{w:72,m:34,f:1}), F(20,'td0','vb0',42,0,{w:70,m:62,ad:-1}), F(27,'td1','vb0',42,0,{w:70,m:46,f:0}), F(33,'td0','vb1',42,0,{w:62,m:18,ad:1}), F(39,'td2','vt8',34,42,{m:6}), F(46,'td2','vt7',30,38,{m:4}), F(54,'td2','vt5',38,24), F(62,'td2','bump',44)] },
+  nabi_b: { name: '회오리 DDT', dmg: 16, hit: 62, end: 68, get: 1, k: [F(0,'top','vb0',42), F(6,'td0','vb0',42,0,{w:66,m:20}), F(13,'td1','vb0',42,0,{w:72,m:34,f:1}), F(20,'td0','vb0',42,0,{w:70,m:62,ad:-1}), F(27,'td1','vb0',42,0,{w:70,m:46,f:0}), F(33,'td0','vb1',42,0,{w:62,m:18,ad:1}), F(39,'td2','vt8',34,42,{m:6}), F(46,'td2','vt7',30,38,{m:4}), F(54,'td2','vt5',38,24), F(62,'td2','bump',44)] },
   nabi_v: { name: '쌍무릎 꽂기', dmg: 15, hit: 24, end: 72, get: 1, k: [F(0,'top','lock0',42), F(6,'dn0','hb0',42,0,{w:64,m:12}), F(16,'dn0','vb0',40,0,{w:44,m:16}), F(24,'dn1','vb1',38,0,{m:10}), F(32,'dn1','hh1',44), F(40,'dn1','fb0',54), F(47,'dn1','fb1',62,24), F(54,'dn1','bump',70,0,{ev:'thud'})] },
   nabi_x: { fin: true, dmg: 26, hit: 104, end: 122, get: 1, star: 12, k: [F(0,'hv0','dz0',48), F(6,'hv1','dz1',48), F(12,'hv2','hh1',48,0,{ev:'big'}), F(20,'hv3','fb0',58), F(26,'idle0','fb1',66,24), F(34,'win0','bump',74,0,{ev:'thud'}), F(52,'top','down0',74), F(59,'eb0','down0',74,0,{w:40,m:8,f:0}), F(65,'vt11','down0',74,0,{w:104,m:18}), F(69,'vt9','down1',74,0,{w:116,m:26}), F(73,'vt7','down1',74,0,{w:124,m:34}), F(77,'vt5','down1',74,0,{w:128,m:42}), F(81,'vt3','down1',74,0,{w:124,m:49}), F(85,'vt1','down1',74,0,{w:116,m:56}), F(90,'splash','down1',74,0,{w:98,m:63}), F(104,'flat','bump',74,0,{m:76})] },
   // 마그마: 들어서 찍는 힘 기술
@@ -423,7 +492,7 @@ function updateSeq() {
   if (q.t < 7) v.x = q.vx0 + (v.x - q.vx0) * q.t / 7; // 첫 장면으로 부드럽게 붙는다
   if (s.lift && q.t < 16) v.x = q.vx0 + (place(q, A, q.x1).vx - q.vx0) * q.t / 16; // 누운 상대는 그 자리에 두고 다가간다
   v.front = A.f; a.front = A.f ? 0 : 1;
-  if (i !== q.i) { q.i = i; if (A.ev === 'big') { hurt(a, v, 4); impact(a.x + a.dir * pX(a.ch, A.a, 1), a.y + 1, pZ(a.ch, A.a, 1), true); } if (A.ev === 'thud') thud(v.x, v.y, false); if (i && airy(a.ch, A.a) && !airy(a.ch, k[i - 1].a)) sfx('whiff'); }
+  if (i !== q.i) { q.i = i; if (A.ev === 'big') { hurt(a, v, 4); const hit=contactMarker(a,A.a); impact(hit.x, a.y, hit.z, true); } if (A.ev === 'thud') thud(v.x, v.y, false); if (i && airy(a.ch, A.a) && !airy(a.ch, k[i - 1].a)) sfx('whiff'); }
   // 필살기 효과
   const puff = (x, z, c, n = 1) => { for (let j = 0; j < n; j++) M.fx.push({ x: x + rnd(-18, 18), y: a.y + 1, z: z + rnd(-12, 20), vx: rnd(-.5, .5), vz: rnd(.2, 1.2), t: 0, l: 22, c: pick(c), g: 0 }); };
   if (q.id === 'seri_x' && q.t > 58 && q.t < 98) puff(a.x, a.z + 48, ['#ffffff', '#a8c8ff', '#ffe888']);
@@ -433,7 +502,7 @@ function updateSeq() {
   if (q.id === 'magma_f' && q.t > 8 && q.t < 74 && q.t % 2) puff(a.x + a.dir * 10, 50, ['#ff9424', '#ffe884']);
   if (q.t === s.hit || (s.hits && s.hits.includes(q.t))) {
     if (q.id === 'whip') { M.seq = null; v.dir = a.dir; a.y = clamp(a.y, 3, DEPTH - 3); set(v, 'run', { whip: true, bounce: 0, front: 0, z: 0 }); set(a, 'idle'); a.fr = 'wh1'; sfx('whiff'); return; }
-    hurt(a, v, s.dmg); if (s.big) impact(q.id === 'knee' ? a.x + a.dir * pX(a.ch, 'kn1', 1) : (a.x + v.x) / 2, a.y + 1, q.id === 'knee' ? pZ(a.ch, 'kn1', 1) : 62, q.id === 'knee'); else thud(v.x, v.y, s.fin);
+    hurt(a, v, s.dmg); if (s.big) impact(q.id === 'knee' ? a.x + a.dir * pX(a.ch, 'kn1', 1) : (a.x + v.x) / 2, a.y + 1, q.id === 'knee' ? a.z + pZ(a.ch, 'kn1', 1) : (a.z + pZ(a.ch,a.fr,4) + v.z + pZ(v.ch,v.fr,4))/2, q.id === 'knee'); else thud(v.x, v.y, s.fin);
   }
   if (q.t >= s.end) {
     M.seq = null; a.z = v.z = 0; for (const f of [a, v]) { const h = halfW(f.y); f.x = clamp(f.x, -h, h); }
@@ -490,9 +559,9 @@ function ai(f) {
   if (o.st === 'getup' || o.safe) { if (ad < 60) c.x = -sign(dx) * .6; return c; }
   if (o.st === 'run' && sign(-dx) === o.dir && ad < 64 && Math.abs(dy) < 20) { if (f.think <= 0) { c[Math.random() < .5 ? 'a' : 'b'] = Math.random() < lv.aggr; f.think = 12; } return c; }
   if (o.st === 'stun') { if (go(o.x - sign(dx) * 28, o.y) < 12 && f.think <= 0) { c.b = true; f.think = lv.think * .5; } return c; }
-  const m = go(o.x - sign(dx) * 36, o.y);
+  const reach = Math.max(25,tipX(f,'jl2')-5); const m = go(o.x - sign(dx) * reach, o.y);
   if (ad > 120 && Math.abs(dy) < 24 && Math.random() < .012 * (1 + M.round)) { c.c = true; c.x = sign(dx); return c; }
-  if (m < 14 && Math.abs(dy) < 14) {
+  if (m < 9 && Math.abs(dy) < 8) {
     c.x = c.y = 0;
     if (f.comboT > 0 && f.combo > 0 && Math.random() < lv.aggr * .3) c.a = true;
     else if (f.think <= 0) { f.think = lv.think * rnd(.7, 1.5); const r = Math.random(); if (r < lv.aggr) c[Math.random() < .5 ? 'a' : 'b'] = true; else if (r > .9) f.think = 6; else f.retreat = 22; }
@@ -754,40 +823,24 @@ function frame(now) {
   ui = []; if (scr === 'fight') drawFight(); else if (scr === 'title') drawTitle(); else if (scr === 'select') drawSelect(); else if (scr === 'vs') drawVs(); else if (scr === 'champ') drawChamp();
   if (showFps) { fpsN++; if (now - fpsT > 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; } text(fps + ' FPS', L.W / 2, 24, { size: 10, al: 'c' }); }
 }
-// Generated appearance layers are registered to the original atlas grid.
-// Gameplay still uses the original boxes, anchors and joint coordinates.
-// The original silhouette masks each appearance layer to prevent adjacent-frame bleed.
-const FIGHT_ART = {
-  seri:  [1262 / 1536, 1246 / 1515, 0, 0],
-  halla: [1100 / 1536, 1429 / 1995, 0, 0],
-  nabi:  [1254 / 1648, 1254 / 1648, 56 * 1254 / 1648, 12 * 1254 / 1648],
-  magma: [1254 / 2032, 1254 / 2032, 248 * 1254 / 2032, 16 * 1254 / 2032]
-};
+// Halla's accepted appearance is kept. The other wrestlers now use independent
+// pose-registered sprite atlases, without any original-silhouette compositing.
 function composeFightArt() {
-  for (const k of KEYS) {
-    const base = IMG[k], art = IMG[k + 'V2'];
-    if (!base || !art) continue;
-    const [sx, sy, dx, dy] = FIGHT_ART[k];
-    const c = document.createElement('canvas');
-    c.width = base.width; c.height = base.height;
-    const g = c.getContext('2d');
-    g.imageSmoothingEnabled = false;
-    g.drawImage(base, 0, 0);
-    g.drawImage(art, -dx / sx, -dy / sy, art.width / sx, art.height / sy);
-    g.globalCompositeOperation = 'destination-in';
-    g.drawImage(base, 0, 0);
-    g.globalCompositeOperation = 'source-over';
-    IMG[k] = c;
-    delete IMG[k + 'V2'];
-  }
+  const base=IMG.halla, art=IMG.hallaV2;
+  const c=document.createElement('canvas'); c.width=base.width; c.height=base.height;
+  const g=c.getContext('2d'); g.imageSmoothingEnabled=false;
+  g.drawImage(base,0,0); g.drawImage(art,0,0,c.width,c.height);
+  g.globalCompositeOperation='destination-in'; g.drawImage(base,0,0);
+  g.globalCompositeOperation='source-over'; IMG.halla=c; delete IMG.hallaV2;
 }
 async function boot(state) {
   layout(); addEventListener('resize', layout); if (window.visualViewport) visualViewport.addEventListener('resize', layout);
   const bar = p => { rect(0, 0, L.W, L.H, '#0a0818'); rect(L.W / 2 - 61, L.H / 2 - 5, 122, 10, '#6c60a8'); rect(L.W / 2 - 60, L.H / 2 - 4, 120, 8, '#0a0818'); rect(L.W / 2 - 60, L.H / 2 - 4, 120 * p, 8, '#f0c048'); };
   try {
-    bar(0); IMG.at = await (await fetch('art/atlas.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2' }; for (const k of KEYS) { files[k] = k; files[k + 'V2'] = k + '-v2'; } const names = Object.keys(files); let done = 0;
+    bar(0); IMG.at = await (await fetch('art/atlas-v3.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2' }; for (const k of KEYS) files[k] = k === 'halla' ? k : k + '-v3'; files.hallaV2='halla-v2'; const names = Object.keys(files); let done = 0;
     await Promise.all(names.map(n => new Promise((ok, no) => { const i = new Image(); i.onload = () => { IMG[n] = i; bar(++done / names.length); ok(); }; i.onerror = () => no(new Error(n)); i.src = 'art/' + files[n] + '.png'; })));
     composeFightArt();
+    buildColliders();
   } catch (err) { bar(0); text('그림을 불러오지 못했어요. 새로고침해 주세요.', L.W / 2, L.H / 2 + 12, { al: 'c', size: 10 }); return; }
   if (document.fonts) { const ld = Promise.all(Object.values(FONT).map(f => document.fonts.load(f, '가'))).then(() => tcache.clear()).catch(() => {}); await Promise.race([ld, new Promise(r => setTimeout(r, 2500))]); }
   if (state && ROSTER[state.sel]) { sel = state.sel; mute = !!state.mute; if (Array.isArray(state.foes) && state.foes.length === 3 && state.round < 3) { foes = state.foes; round = state.round; } }
