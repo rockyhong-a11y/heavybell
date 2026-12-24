@@ -704,7 +704,7 @@ function rosterTitleArt(x, y, w, h) {
 function drawTitle() {
   const W = L.W, H = L.H; rect(0, 0, W, H, '#0a0818'); const lg = IMG.logo;
   if (L.split) { const ty = H < 420 ? 48 : clamp(H * .2, 60, 120) | 0; rect(0, 0, W, ty + 60, '#14122a'); rosterTitleArt(0, ty, 270, 205); rect(0, ty + 203, W, 3, '#f0c048'); rect(0, ty + 206, W, H, '#1a1430'); cx.drawImage(lg, Math.round((W - lg.width) / 2), ty - 44); text('도트 프로레슬링', W / 2, ty - 44 + lg.height, { al: 'c', c: '#ffe888' }); const y = ty + 206 + (H - ty - 206) * .46; button('start', '경기 시작', W / 2 - 80, y - 34, 160, 40, () => go('select'), true); titleBits(W / 2, y + 16); }
-  else { const iw = Math.min(320, W * .62); rosterTitleArt(W - iw, 0, iw, 240); for (let i = 0; i < 6; i++) rect(W - iw + i * 4, 0, 4, H, `rgba(10,8,24,${.9 - i * .15})`); const c = Math.max(116, (W - iw) / 2 + 14); cx.drawImage(lg, Math.round(c - lg.width / 2), 34); text('도트 프로레슬링', c, 34 + lg.height, { al: 'c', c: '#ffe888' }); button('start', '경기 시작', c - 70, 136, 140, 36, () => go('select'), true); titleBits(c, 182); }
+  else { const iw = Math.min(320, W * .55), left = W - iw; rosterTitleArt(left, 0, iw, 240); for (let i = 0; i < 6; i++) rect(left + i * 4, 0, 4, H, `rgba(10,8,24,${.9 - i * .15})`); const c = left / 2, lw = Math.min(lg.width, left - 12), lh = lg.height * lw / lg.width; cx.drawImage(lg, Math.round(c - lw / 2), 34, lw, lh); text('도트 프로레슬링', c, 34 + lh, { al: 'c', c: '#ffe888' }); button('start', '경기 시작', c - 70, 136, 140, 36, () => go('select'), true); titleBits(c, 182); }
 }
 function titleBits(c, y) {
   const fs = document.fullscreenEnabled && matchMedia('(pointer:coarse)').matches; button('mute', mute ? '소리 켜기' : '소리 끄기', fs ? c - 72 : c - 36, y, 72, 30, () => setMute(!mute));
