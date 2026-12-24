@@ -613,12 +613,26 @@ function gauges(X, Y) {
   if (M.lock) { const k = M.lock, me = k.a === M.p ? k.g : -k.g, x = clamp(X((k.a.x + k.b.x) / 2), 54, L.W - 54), y = Y(k.a.y, 112); panel(x - 46, y, 92, 11, '#c42c3c', '#fff'); rect(x - 44, y + 2, clamp((me + 1) / 2, 0, 1) * 88, 7, '#40d4e8'); rect(x - 1, y + 2, 2, 7, '#fff'); mashing('버튼 연타!', y - 17); }
   if (M.pin && !M.pin.v.cpu) { const p = M.pin, x = L.W / 2, y = L.VH - 26; panel(x - 46, y, 92, 11, '#241c50', '#fff'); rect(x - 44, y + 2, clamp(p.got / p.need, 0, 1) * 88, 7, '#ffcc40'); mashing('연타해서 탈출!', L.VH - 45); }
 }
-function finBanner() { const b = M.banner, w = b.who, k = clamp(b.t / 7, 0, 1), out = clamp((b.t - 70) / 12, 0, 1), y = L.VH * .26, x = -L.W * (1 - k) + L.W * out; rect(0, y, L.W, 52 * (1 - out), 'rgba(10,8,24,.86)'); rect(0, y, L.W, 2, w.S.col); rect(0, y + 50 * (1 - out), L.W, 2, w.S.col); if (out < 1) { const i = KEYS.indexOf(w.ch); cx.drawImage(IMG.card, i * 192, 36, 192, 92, hp(L.W / 2 - 124 + x), hp(y + 3), 96, 46); text('필살기!', L.W / 2 - 18 + x, y + 5, { c: w.S.col }); text(w.S.fin, L.W / 2 - 18 + x, y + 19, { size: 24 }); } }
+// New high-detail roster illustrations; source cells are four equal columns.
+// Keep the original packed animation sheets and their atlas coordinates unchanged.
+function rosterPortrait(i, x, y, w, h, mode = 'square') {
+  const im = IMG.rosterV2;
+  const cell = im.width / 4;
+  let sw = cell, sh = Math.min(im.height, cell * h / w), sx = i * cell, sy = 0;
+  if (mode === 'face') {
+    sw = cell * .43; sh = sw;
+    sx += cell * .35; sy = im.height * .11;
+  } else if (mode === 'banner') {
+    sh = cell * h / w; sy = im.height * .08;
+  }
+  cx.drawImage(im, sx, sy, sw, sh, x, y, w, h);
+}
+function finBanner() { const b = M.banner, w = b.who, k = clamp(b.t / 7, 0, 1), out = clamp((b.t - 70) / 12, 0, 1), y = L.VH * .26, x = -L.W * (1 - k) + L.W * out; rect(0, y, L.W, 52 * (1 - out), 'rgba(10,8,24,.86)'); rect(0, y, L.W, 2, w.S.col); rect(0, y + 50 * (1 - out), L.W, 2, w.S.col); if (out < 1) { const i = KEYS.indexOf(w.ch); rosterPortrait(i, hp(L.W / 2 - 124 + x), hp(y + 3), 96, 46, 'banner'); text('필살기!', L.W / 2 - 18 + x, y + 5, { c: w.S.col }); text(w.S.fin, L.W / 2 - 18 + x, y + 19, { size: 24 }); } }
 function introText() { if (M.intro > 45) { text(round + 1 + '차전', L.W / 2, L.VH * .24, { size: 24, al: 'c', c: '#ffe888' }); text(M.p.S.name + '  대  ' + M.e.S.name, L.W / 2, L.VH * .24 + 32, { al: 'c' }); } else text('파이트!', L.W / 2, L.VH * .27, { size: 24, al: 'c', c: '#fff' }); }
 function hud() {
   const W = L.W, bw = Math.min(150, W / 2 - 48);
   for (const [f, s] of [[M.p, 1], [M.e, -1]]) {
-    const x = s > 0 ? 4 : W - 32, i = KEYS.indexOf(f.ch); panel(x, 4, 28, 28, '#1c1640', f.S.col); cx.drawImage(IMG.icon, i * 48, 0, 48, 48, x + 2, 6, 24, 24);
+    const x = s > 0 ? 4 : W - 32, i = KEYS.indexOf(f.ch); panel(x, 4, 28, 28, '#1c1640', f.S.col); rosterPortrait(i, x + 2, 6, 24, 24, 'face');
     const bx = s > 0 ? 34 : W - 34 - bw, low = isLow(f), c = f.hp > 60 ? ['#48d060', '#a8f088'] : low ? ['#e03038', '#ff9080'] : ['#f0b020', '#ffe888'];
     rect(bx, 18, bw, 11, '#0a0818'); rect(bx + 1, 19, bw - 2, 9, '#3a3068'); const a = (bw - 2) * f.shown / 100, b = (bw - 2) * f.hp / 100, at = w => s > 0 ? bx + 1 : bx + bw - 1 - w; rect(at(a), 19, a, 9, '#fff'); rect(at(b), 19, b, 9, low && M.t % 20 < 10 ? c[1] : c[0]); rect(at(b), 20, b, 2, c[1]);
     text(f.S.name, s > 0 ? 34 : W - 33, 2, { al: s > 0 ? 'l' : 'r', c: f.S.col });
@@ -682,10 +696,15 @@ function setPause(p) { paused = p; releaseAll(); if (p) crowd(.03); else { crowd
 // ───────── 화면들 ─────────
 let scr = 'load', scrT = 0, sel = 'seri', foes = [], round = 0, paused = false, champs = 0;
 function go(s) { scr = s; scrT = 0; paused = false; ui = []; anyTap = null; releaseAll(); if (s === 'select') round = 0; if (s === 'champ') sfx('win'); if (s === 'fight') newMatch(); else crowd(.04); if (s === 'vs' && M && M.over && !M.won) sfx('whiff'); }
+function rosterTitleArt(x, y, w, h) {
+  const im = IMG.rosterV2, span = im.width * .5;
+  const sw = Math.min(span, im.height * w / h), sh = sw * h / w;
+  cx.drawImage(im, (span - sw) / 2, 0, sw, sh, x, y, w, h);
+}
 function drawTitle() {
-  const W = L.W, H = L.H; rect(0, 0, W, H, '#0a0818'); const im = IMG.title, lg = IMG.logo;
-  if (L.split) { const ty = H < 420 ? 48 : clamp(H * .2, 60, 120) | 0; rect(0, 0, W, ty + 60, '#14122a'); cx.drawImage(IMG.titleS, 0, ty, 270, 205); rect(0, ty + 203, W, 3, '#f0c048'); rect(0, ty + 206, W, H, '#1a1430'); cx.drawImage(lg, Math.round((W - lg.width) / 2), ty - 44); text('도트 프로레슬링', W / 2, ty - 44 + lg.height, { al: 'c', c: '#ffe888' }); const y = ty + 206 + (H - ty - 206) * .46; button('start', '경기 시작', W / 2 - 80, y - 34, 160, 40, () => go('select'), true); titleBits(W / 2, y + 16); }
-  else { const iw = Math.min(320, W * .62), sx = (340 - iw) / 2; cx.drawImage(im, sx * 2, 30, iw * 2, 480, W - iw, 0, iw, 240); for (let i = 0; i < 6; i++) rect(W - iw + i * 4, 0, 4, H, `rgba(10,8,24,${.9 - i * .15})`); const c = Math.max(116, (W - iw) / 2 + 14); cx.drawImage(lg, Math.round(c - lg.width / 2), 34); text('도트 프로레슬링', c, 34 + lg.height, { al: 'c', c: '#ffe888' }); button('start', '경기 시작', c - 70, 136, 140, 36, () => go('select'), true); titleBits(c, 182); }
+  const W = L.W, H = L.H; rect(0, 0, W, H, '#0a0818'); const lg = IMG.logo;
+  if (L.split) { const ty = H < 420 ? 48 : clamp(H * .2, 60, 120) | 0; rect(0, 0, W, ty + 60, '#14122a'); rosterTitleArt(0, ty, 270, 205); rect(0, ty + 203, W, 3, '#f0c048'); rect(0, ty + 206, W, H, '#1a1430'); cx.drawImage(lg, Math.round((W - lg.width) / 2), ty - 44); text('도트 프로레슬링', W / 2, ty - 44 + lg.height, { al: 'c', c: '#ffe888' }); const y = ty + 206 + (H - ty - 206) * .46; button('start', '경기 시작', W / 2 - 80, y - 34, 160, 40, () => go('select'), true); titleBits(W / 2, y + 16); }
+  else { const iw = Math.min(320, W * .62); rosterTitleArt(W - iw, 0, iw, 240); for (let i = 0; i < 6; i++) rect(W - iw + i * 4, 0, 4, H, `rgba(10,8,24,${.9 - i * .15})`); const c = Math.max(116, (W - iw) / 2 + 14); cx.drawImage(lg, Math.round(c - lg.width / 2), 34); text('도트 프로레슬링', c, 34 + lg.height, { al: 'c', c: '#ffe888' }); button('start', '경기 시작', c - 70, 136, 140, 36, () => go('select'), true); titleBits(c, 182); }
 }
 function titleBits(c, y) {
   const fs = document.fullscreenEnabled && matchMedia('(pointer:coarse)').matches; button('mute', mute ? '소리 켜기' : '소리 끄기', fs ? c - 72 : c - 36, y, 72, 30, () => setMute(!mute));
@@ -699,7 +718,7 @@ function drawSelect() {
   const W = L.W, H = L.H, R = ROSTER[sel]; rect(0, 0, W, H, '#1a1430'); rect(0, 0, W, 24, '#7c1c34'); rect(0, 24, W, 2, '#f0c048'); text('선수를 고르세요', W / 2, 4, { al: 'c' });
   const sp = L.split, s = sp ? 62 : Math.min(100, (W - 14) / 4 | 0), x0 = (W - s * 4 - 9) / 2, oy = sp ? Math.max(0, (H - 470) / 2) | 0 : 0, y0 = (sp ? oy + 36 : 31), fr = scrT % 200 < 130 ? 'idle' + ((scrT / 8 | 0) % 6) : scrT % 200 < 165 ? 'tn0' : 'win0';
   KEYS.forEach((k, i) => {
-    const x = x0 + i * (s + 3), y = y0, on = sel === k; rect(x, y, s, s, on ? (scrT % 24 < 14 ? '#fff' : ROSTER[k].col) : '#443878'); cx.drawImage(IMG.card, i * 192, 0, 192, 192, x + 2, y + 2, s - 4, s - 4); if (!on) rect(x + 2, y + 2, s - 4, s - 4, 'rgba(26,20,48,.35)');
+    const x = x0 + i * (s + 3), y = y0, on = sel === k; rect(x, y, s, s, on ? (scrT % 24 < 14 ? '#fff' : ROSTER[k].col) : '#443878'); rosterPortrait(i, x + 2, y + 2, s - 4, s - 4); if (!on) rect(x + 2, y + 2, s - 4, s - 4, 'rgba(26,20,48,.35)');
     text(ROSTER[k].name, x + 5, y + (sp ? s - 18 : 3), { c: ROSTER[k].col }); ui.push({ id: 'c' + k, x, y, w: s, h: s, fn: () => { sel = k; } });
   });
   const stats = (x, y, g) => [['힘', (R.pow - .7) / .5], ['속도', (R.spd - .6) / .65], ['맷집', (R.def - .7) / .55]].forEach(([n, v], i) => { text(n, x, y + i * g, { size: 10 }); for (let j = 0; j < 8; j++) rect(x + 26 + j * 7, y + i * g + 4, 5.5, 6, j < Math.round(clamp(v, .12, 1) * 8) ? R.col : '#3a3068'); });
@@ -714,9 +733,9 @@ function drawSelect() {
 }
 function start() { foes = KEYS.filter(k => k !== sel).sort(() => Math.random() - .5); round = 0; go('vs'); }
 function drawVs() {
-  const W = L.W, H = L.H, a = ROSTER[sel], b = ROSTER[foes[round]], k = clamp(scrT / 12, 0, 1), off = Math.round((1 - k) * 200), fi = c => KEYS.indexOf(c) * 320; rect(0, 0, W, H, '#0a0818');
-  if (L.split) { const h = H / 2 | 0; rect(0, 0, W, h, '#30265e'); rect(0, h, W, H - h, '#5c142c'); cx.drawImage(IMG.big, fi(sel), 0, 320, 320, 6 - off, h - 160, 160, 160); cx.save(); cx.translate(W - 6 + off, H - 160); cx.scale(-1, 1); cx.drawImage(IMG.big, fi(foes[round]), 0, 320, 320, 0, 0, 160, 160); cx.restore(); rect(0, h - 2, W, 4, '#f0c048'); text(a.name, 172 - off, h - 44, { size: 24, c: a.col }); text(a.job, 172 - off, h - 62); text(b.name, W - 172 + off, H - 44, { size: 24, c: b.col, al: 'r' }); text(b.job, W - 172 + off, H - 62, { al: 'r' }); text('대결', W / 2, h - 16, { size: 24, al: 'c', c: '#ffe888' }); text(round + 1 + '차전' + (round === 2 ? ' · 타이틀 매치' : ''), W / 2, 10, { al: 'c' }); }
-  else { rect(0, 0, W / 2, H, '#30265e'); rect(W / 2, 0, W / 2, H, '#5c142c'); const y = 40; cx.drawImage(IMG.big, fi(sel), 0, 320, 320, Math.round(W / 4 - 80 - off), y, 160, 160); cx.save(); cx.translate(Math.round(W * .75 + 80 + off), y); cx.scale(-1, 1); cx.drawImage(IMG.big, fi(foes[round]), 0, 320, 320, 0, 0, 160, 160); cx.restore(); rect(0, 200, W, 40, '#0a0818'); rect(0, 200, W, 2, '#f0c048'); rect(W / 2 - 1, 40, 2, 160, '#f0c048'); text(a.job + ' ' + a.name, W / 4, 211, { al: 'c', c: a.col }); text(b.job + ' ' + b.name, W * .75, 211, { al: 'c', c: b.col }); text('대결', W / 2, 104, { size: 24, al: 'c', c: '#ffe888' }); text(round + 1 + '차전' + (round === 2 ? ' · 타이틀 매치' : ''), W / 2, 14, { al: 'c' }); }
+  const W = L.W, H = L.H, a = ROSTER[sel], b = ROSTER[foes[round]], k = clamp(scrT / 12, 0, 1), off = Math.round((1 - k) * 200), fi = c => KEYS.indexOf(c); rect(0, 0, W, H, '#0a0818');
+  if (L.split) { const h = H / 2 | 0; rect(0, 0, W, h, '#30265e'); rect(0, h, W, H - h, '#5c142c'); rosterPortrait(fi(sel), 6 - off, h - 160, 160, 160); cx.save(); cx.translate(W - 6 + off, H - 160); cx.scale(-1, 1); rosterPortrait(fi(foes[round]), 0, 0, 160, 160); cx.restore(); rect(0, h - 2, W, 4, '#f0c048'); text(a.name, 172 - off, h - 44, { size: 24, c: a.col }); text(a.job, 172 - off, h - 62); text(b.name, W - 172 + off, H - 44, { size: 24, c: b.col, al: 'r' }); text(b.job, W - 172 + off, H - 62, { al: 'r' }); text('대결', W / 2, h - 16, { size: 24, al: 'c', c: '#ffe888' }); text(round + 1 + '차전' + (round === 2 ? ' · 타이틀 매치' : ''), W / 2, 10, { al: 'c' }); }
+  else { rect(0, 0, W / 2, H, '#30265e'); rect(W / 2, 0, W / 2, H, '#5c142c'); const y = 40; rosterPortrait(fi(sel), Math.round(W / 4 - 80 - off), y, 160, 160); cx.save(); cx.translate(Math.round(W * .75 + 80 + off), y); cx.scale(-1, 1); rosterPortrait(fi(foes[round]), 0, 0, 160, 160); cx.restore(); rect(0, 200, W, 40, '#0a0818'); rect(0, 200, W, 2, '#f0c048'); rect(W / 2 - 1, 40, 2, 160, '#f0c048'); text(a.job + ' ' + a.name, W / 4, 211, { al: 'c', c: a.col }); text(b.job + ' ' + b.name, W * .75, 211, { al: 'c', c: b.col }); text('대결', W / 2, 104, { size: 24, al: 'c', c: '#ffe888' }); text(round + 1 + '차전' + (round === 2 ? ' · 타이틀 매치' : ''), W / 2, 14, { al: 'c' }); }
   anyTap = () => { if (scrT > 15) go('fight'); }; if (scrT > 130) go('fight');
 }
 function drawChamp() {
@@ -739,7 +758,7 @@ async function boot(state) {
   layout(); addEventListener('resize', layout); if (window.visualViewport) visualViewport.addEventListener('resize', layout);
   const bar = p => { rect(0, 0, L.W, L.H, '#0a0818'); rect(L.W / 2 - 61, L.H / 2 - 5, 122, 10, '#6c60a8'); rect(L.W / 2 - 60, L.H / 2 - 4, 120, 8, '#0a0818'); rect(L.W / 2 - 60, L.H / 2 - 4, 120 * p, 8, '#f0c048'); };
   try {
-    bar(0); IMG.at = await (await fetch('art/atlas.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1' }; for (const k of KEYS) files[k] = k; const names = Object.keys(files); let done = 0;
+    bar(0); IMG.at = await (await fetch('art/atlas.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2' }; for (const k of KEYS) files[k] = k; const names = Object.keys(files); let done = 0;
     await Promise.all(names.map(n => new Promise((ok, no) => { const i = new Image(); i.onload = () => { IMG[n] = i; bar(++done / names.length); ok(); }; i.onerror = () => no(new Error(n)); i.src = 'art/' + files[n] + '.png'; })));
   } catch (err) { bar(0); text('그림을 불러오지 못했어요. 새로고침해 주세요.', L.W / 2, L.H / 2 + 12, { al: 'c', size: 10 }); return; }
   if (document.fonts) { const ld = Promise.all(Object.values(FONT).map(f => document.fonts.load(f, '가'))).then(() => tcache.clear()).catch(() => {}); await Promise.race([ld, new Promise(r => setTimeout(r, 2500))]); }
