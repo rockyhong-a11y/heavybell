@@ -232,50 +232,66 @@ const AIR = { fb1: 14, splash: 12, ra0: 40, ra1: 44 }; // 공중 그림이 경�
 const zoff = (f, fr) => airy(f.ch, fr) && f.st !== 'seq' ? (AIR[fr] || 48) - pZ(f.ch, fr, 2) : 0;
 function swoosh(f, a, b) { const p = [a, b].map(q => [f.x + f.dir * tipX(f, q), f.z + tipZ(f, q)]); M.fx.push({ x: p[1][0], y: f.y + 2, z: p[1][1], sx: p[0][0], sz: p[0][1], vx: 0, vz: 0, g: 0, t: 0, l: 10, sw: 1 }); }
 // Pose-space collision: the same atlas rectangle, anchor, mirror and airborne offset as sprite().
-const COLLIDER = {};
-function buildColliders() {
-  for (const ch of KEYS) {
-    const img = IMG[ch], c = document.createElement('canvas');
-    c.width = img.width; c.height = img.height;
-    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
-    const im = g.getImageData(0, 0, c.width, c.height), pixels = im.data;
-    const m = COLLIDER[ch] = {};
-    // One-time, sprite-only clarity filter: contrast, saturation and luminance
-    // edge enhancement. Read neighbours from the unfiltered original and only
-    // from this frame's opaque pixels; never sharpen transparent padding.
-    const luma = new Uint8Array(c.width * c.height);
-    for (let k = 0, n = 0; k < pixels.length; k += 4, n++) {
-      if (pixels[k+3]) luma[n] = Math.round(pixels[k]*.2126 + pixels[k+1]*.7152 + pixels[k+2]*.0722);
-    }
-    const stride = c.width;
-    for (const [fr, a] of Object.entries(IMG.at[ch])) {
-      const [x,y,w,h] = a, bits = new Uint8Array(w*h);
-      for (let j=0;j<h;j++) for (let i=0;i<w;i++) {
-        const n = (y+j)*stride+x+i, k = n*4, alpha = pixels[k+3];
-        bits[j*w+i] = alpha >= 180 ? 1 : 0;
-        if (!alpha) continue;
-        const l = luma[n];
-        let sum = 0, count = 0;
-        // Mask-aware four-neighbour unsharp kernel, with no coloured halo.
-        if (i>0 && pixels[k-4+3]>=180) { sum+=luma[n-1]; count++; }
-        if (i<w-1 && pixels[k+4+3]>=180) { sum+=luma[n+1]; count++; }
-        if (j>0 && pixels[k-stride*4+3]>=180) { sum+=luma[n-stride]; count++; }
-        if (j<h-1 && pixels[k+stride*4+3]>=180) { sum+=luma[n+stride]; count++; }
-        const detail = count ? clamp((l-sum/count)*.92,-34,34) : 0;
-        const contour = count < 4 && alpha>=180 ? -6 : 0;
-        const tone = clamp(l+(l-115)*.20*(1-Math.abs(l-128)/256)+4+detail+contour,3,252);
-        // Compress chroma at the gamut boundaries to retain skin-tone gradient
-        // and costume highlights instead of clipping channels to black/white.
-        const hi = Math.max(pixels[k],pixels[k+1],pixels[k+2])-l;
-        const lo = l-Math.min(pixels[k],pixels[k+1],pixels[k+2]);
-        const sat = Math.min(1.23,hi>0?(252-tone)/hi:1.23,lo>0?(tone-3)/lo:1.23);
-        for (let b=0;b<3;b++) pixels[k+b] = tone+(pixels[k+b]-l)*sat;
-      }
-      m[fr] = { w,h,bits };
-    }
-    g.putImageData(im, 0, 0);
-    IMG[ch] = c; // Cache result once; no per-frame filter or extra compositing pass.
+const COLLIDER = {}, FIGHT_SOURCE = {}, FILTER_CANVAS = {};
+const FILTERS = [
+  {id:'original',label:'원본'},
+  {id:'sharp',label:'선명',edge:.92,limit:34,contrast:.20,sat:1.23,contour:6,lift:4},
+  {id:'contrast',label:'대비',edge:.60,limit:29,contrast:.37,sat:1.27,contour:9,lift:2},
+  {id:'retro',label:'레트로',edge:.46,limit:24,contrast:.24,sat:1.17,contour:8,lift:4,poster:17},
+];
+let filterId='sharp';
+try { const saved=localStorage.getItem('hb-dot-filter'); if(FILTERS.some(f=>f.id===saved)) filterId=saved; } catch (_) {}
+function filterAtlas(ch, collect=false) {
+  const base=FIGHT_SOURCE[ch], f=FILTERS.find(k=>k.id===filterId);
+  if (!collect && f.id==='original') {
+    IMG[ch]=base;
+    if(FILTER_CANVAS[ch]) { FILTER_CANVAS[ch].width=1; FILTER_CANVAS[ch].height=1; delete FILTER_CANVAS[ch]; }
+    return;
   }
+  const c=FILTER_CANVAS[ch] || document.createElement('canvas');
+  if(c.width!==base.width||c.height!==base.height){ c.width=base.width; c.height=base.height; }
+  const g=c.getContext('2d',{willReadFrequently:true});g.imageSmoothingEnabled=false;g.clearRect(0,0,c.width,c.height);g.drawImage(base,0,0);
+  const im=g.getImageData(0,0,c.width,c.height),pixels=im.data,stride=c.width;
+  const m=collect?(COLLIDER[ch]={}):null;
+  const luma=f.id==='original'?null:new Uint8Array(c.width*c.height);
+  if(luma) for(let k=0,n=0;k<pixels.length;k+=4,n++) if(pixels[k+3]) luma[n]=Math.round(pixels[k]*.2126+pixels[k+1]*.7152+pixels[k+2]*.0722);
+  for(const [fr,a] of Object.entries(IMG.at[ch])){
+    const [x,y,w,h]=a,bits=collect?new Uint8Array(w*h):null;
+    for(let j=0;j<h;j++) for(let i=0;i<w;i++){
+      const n=(y+j)*stride+x+i,k=n*4,alpha=pixels[k+3];
+      if(bits) bits[j*w+i]=alpha>=180?1:0;
+      if(!alpha||!luma)continue;
+      const l=luma[n];let sum=0,count=0;
+      if(i>0&&pixels[k-1]>=180){sum+=luma[n-1];count++;}
+      if(i<w-1&&pixels[k+7]>=180){sum+=luma[n+1];count++;}
+      if(j>0&&pixels[k-stride*4+3]>=180){sum+=luma[n-stride];count++;}
+      if(j<h-1&&pixels[k+stride*4+3]>=180){sum+=luma[n+stride];count++;}
+      const detail=count?clamp((l-sum/count)*f.edge,-f.limit,f.limit):0;
+      const contour=count<4&&alpha>=180?-f.contour:0;
+      const tone=clamp(l+(l-115)*f.contrast*(1-Math.abs(l-128)/256)+f.lift+detail+contour,3,252);
+      const hi=Math.max(pixels[k],pixels[k+1],pixels[k+2])-l,lo=l-Math.min(pixels[k],pixels[k+1],pixels[k+2]);
+      const sat=Math.min(f.sat,hi>0?(252-tone)/hi:f.sat,lo>0?(tone-3)/lo:f.sat);
+      for(let b=0;b<3;b++){
+        let v=tone+(pixels[k+b]-l)*sat;
+        if(f.poster) v=clamp(Math.round(v/f.poster)*f.poster,3,252);
+        pixels[k+b]=v;
+      }
+    }
+    if(bits)m[fr]={w,h,bits};
+  }
+  if(luma){g.putImageData(im,0,0);FILTER_CANVAS[ch]=c;IMG[ch]=c;}
+  else {IMG[ch]=base;c.width=1;c.height=1;delete FILTER_CANVAS[ch];}
+}
+function buildColliders(){
+  for(const ch of KEYS){FIGHT_SOURCE[ch]=IMG[ch];filterAtlas(ch,true);}
+}
+function setSpriteFilter(id){
+  if(id===filterId||!FILTERS.some(f=>f.id===id))return;
+  filterId=id;
+  // The active preset is re-rendered from the untouched source once, never from
+  // another filtered result. Collision geometry is built once from source alpha.
+  for(const ch of KEYS)filterAtlas(ch,false);
+  try{localStorage.setItem('hb-dot-filter',id);}catch(_){}
 }
 function solidLocal(ch, fr, x, z) {
   const a = at(ch,fr), m = COLLIDER[ch]?.[fr];
@@ -796,9 +812,17 @@ function result() {
   button('quit', '선수 선택', x + 45, y + 80, 120, 30, () => go('select'));
 }
 function pauseMenu() {
-  dim(); ui = []; const W = L.W, sp = L.split, wide = sp || W >= 380, y = L.H / 2 - (sp ? 128 : 78), x = sp || !wide ? W / 2 : W / 2 - 84; panel(x - 82, y, 164, 156); text('일시정지', x, y + 8, { al: 'c', c: '#ffe888' });
-  button('resume', '계속하기', x - 66, y + 30, 132, 30, () => setPause(false), true); button('mute', mute ? '소리 켜기' : '소리 끄기', x - 66, y + 68, 132, 28, () => setMute(!mute)); button('quit', '선수 선택으로', x - 66, y + 104, 132, 28, () => go('select'));
-  if (wide) { const mx = sp ? W / 2 - 82 : W / 2 + 6, my = sp ? y + 162 : y + 28; panel(mx, my, 164, 100, '#241c50', M.p.S.col); text(M.p.S.name + '의 방향 + 잡기', mx + 10, my + 5, { size: 10, c: M.p.S.col }); moveList(M.p.ch, mx + 12, my + 21, 15); }
+  const W=L.W,sp=L.split,wide=sp||W>=380,below=sp&&L.H-L.VH>=280;
+  rect(0,below?L.VH:0,W,below?L.H-L.VH:L.H,'rgba(10,8,24,.36)');ui=[];
+  // Leave the arena visible above the filter menu on tall phones.
+  const y=below?L.VH+2:L.H/2-(sp?145:100),x=sp||!wide?W/2:W/2-84;
+  panel(x-82,y,164,184);text('일시정지',x,y+8,{al:'c',c:'#ffe888'});
+  button('resume','계속하기',x-66,y+28,132,28,()=>setPause(false),true);
+  button('mute',mute?'소리 켜기':'소리 끄기',x-66,y+62,132,26,()=>setMute(!mute));
+  text('도트 필터',x,y+93,{size:10,al:'c',c:'#b8b0e0'});
+  FILTERS.forEach((f,i)=>button('filter-'+f.id,f.label,x-78+i*39,y+106,38,31,()=>setSpriteFilter(f.id),filterId===f.id));
+  button('quit','선수 선택으로',x-66,y+148,132,29,()=>go('select'));
+  if(wide){const mx=sp?W/2-82:W/2+6,my=sp?y+186:y+28,ph=below?90:100;panel(mx,my,164,ph,'#241c50',M.p.S.col);text(M.p.S.name+'의 방향 + 잡기',mx+10,my+5,{size:10,c:M.p.S.col});moveList(M.p.ch,mx+12,my+21,below?13:15);}
 }
 function setPause(p) { paused = p; releaseAll(); if (p) crowd(.03); else { crowd(.1); audioOn(); } }
 
@@ -823,21 +847,39 @@ function moveList(ch, x, y, gap = 14, w = 0) { // 방향별 기술표
   [['n', 'n'], ['r', 'f'], ['l', 'b'], ['u', 'v']].forEach(([a, d], i) => { arrow(a, x, y + i * gap + 6.5, '#ffe888'); text(moveName(ch, d), x + 9, y + i * gap, { size: 10 }); });
   text('필살기 ' + ROSTER[ch].fin, x - 1, y + 4 * gap, { size: 10, c: '#ffc060' });
 }
+function selectPortrait(i,x,y,w,h,full=false){
+  const im=IMG.rosterSelect,cell=im.width/4;
+  let sw=cell,sh=full?im.height:Math.min(im.height,cell*h/w);
+  if(full){
+    const scale=Math.min(w/sw,h/sh),dw=sw*scale,dh=sh*scale;
+    cx.drawImage(im,i*cell,0,sw,sh,hp(x+(w-dw)/2),hp(y+(h-dh)/2),hp(dw),hp(dh));
+  }else cx.drawImage(im,i*cell,0,sw,sh,x,y,w,h);
+}
+function previewDot(ch,fr,x,y,w,h){
+  const a=at(ch,fr),s=Math.min(w/a[2],h/a[3]),dw=a[2]*s,dh=a[3]*s;
+  cx.drawImage(IMG[ch],a[0],a[1],a[2],a[3],hp(x+(w-dw)/2),hp(y+(h-dh)/2),hp(dw),hp(dh));
+}
 function drawSelect() {
   const W = L.W, H = L.H, R = ROSTER[sel]; rect(0, 0, W, H, '#1a1430'); rect(0, 0, W, 24, '#7c1c34'); rect(0, 24, W, 2, '#f0c048'); text('선수를 고르세요', W / 2, 4, { al: 'c' });
   const sp = L.split, s = sp ? 62 : Math.min(100, (W - 14) / 4 | 0), x0 = (W - s * 4 - 9) / 2, oy = sp ? Math.max(0, (H - 470) / 2) | 0 : 0, y0 = (sp ? oy + 36 : 31), fr = scrT % 200 < 130 ? 'idle' + ((scrT / 8 | 0) % 6) : scrT % 200 < 165 ? 'tn0' : 'win0';
   KEYS.forEach((k, i) => {
-    const x = x0 + i * (s + 3), y = y0, on = sel === k; rect(x, y, s, s, on ? (scrT % 24 < 14 ? '#fff' : ROSTER[k].col) : '#443878'); rosterPortrait(i, x + 2, y + 2, s - 4, s - 4); if (!on) rect(x + 2, y + 2, s - 4, s - 4, 'rgba(26,20,48,.35)');
+    const x = x0 + i * (s + 3), y = y0, on = sel === k; rect(x, y, s, s, on ? (scrT % 24 < 14 ? '#fff' : ROSTER[k].col) : '#443878'); selectPortrait(i, x + 2, y + 2, s - 4, s - 4); if (!on) rect(x + 2, y + 2, s - 4, s - 4, 'rgba(26,20,48,.35)');
     text(ROSTER[k].name, x + 5, y + (sp ? s - 18 : 3), { c: ROSTER[k].col }); ui.push({ id: 'c' + k, x, y, w: s, h: s, fn: () => { sel = k; } });
   });
   const stats = (x, y, g) => [['힘', (R.pow - .7) / .5], ['속도', (R.spd - .6) / .65], ['맷집', (R.def - .7) / .55]].forEach(([n, v], i) => { text(n, x, y + i * g, { size: 10 }); for (let j = 0; j < 8; j++) rect(x + 26 + j * 7, y + i * g + 4, 5.5, 6, j < Math.round(clamp(v, .12, 1) * 8) ? R.col : '#3a3068'); });
   if (sp) {
     const y = y0 + s + 8, ph = clamp(H - y - 60, 150, 250); panel(8, y, W - 16, ph, '#241c50', R.col); rect(10, y + 2, W - 20, 20, 'rgba(10,8,24,.5)'); text(R.job + ' ' + R.name, 15, y + 3, { c: R.col }); text(R.age + '세 · ' + R.type, W - 15, y + 3, { al: 'r' });
-    sprite(sel, fr, 62, y + Math.min(ph - 10, 160), 1); const tx = 128, tall = ph > 215; stats(tx, y + 27, 14); text('방향 + 잡기', tx - 1, y + 74, { size: 10, c: '#b8b0e0' }); moveList(sel, tx, y + 90, Math.min(17, (ph - 96) / 5)); if (tall) text('타격 마무리  ' + R.heavy, 15, y + ph - 38, { size: 10 }); if (tall) text('달리기 공격  ' + R.run, 15, y + ph - 22, { size: 10 });
+    const tx=128,tall=ph>215,artH=tall?130:ph-30;
+    selectPortrait(KEYS.indexOf(sel),12,y+24,112,artH,true);
+    if(tall&&ph-199>30)previewDot(sel,fr,16,y+156,104,ph-199);
+     stats(tx, y + 27, 14); text('방향 + 잡기', tx - 1, y + 74, { size: 10, c: '#b8b0e0' }); moveList(sel, tx, y + 90, Math.min(17, (ph - 96) / 5)); if (tall) text('타격 마무리  ' + R.heavy, 15, y + ph - 38, { size: 10 }); if (tall) text('달리기 공격  ' + R.run, 15, y + ph - 22, { size: 10 });
     button('ok', '이 선수로 시작', W / 2 - 80, Math.min(H - 46, y + ph + 9), 160, 38, start, true);
   } else {
-    const y = y0 + s + 6, ph = H - y - 5, px = Math.max(4, (W - 440) / 2), pw = W - px * 2; panel(px, y, pw, ph, '#241c50', R.col); cx.save(); cx.beginPath(); cx.rect(px, y - 14, 92, ph + 12); cx.clip(); sprite(sel, fr, px + 38, y + ph - 6, 1); cx.restore();
-    const mx = px + pw - 192, sx = px + 90; if (pw >= 372) { text(R.name, sx, y + 6, { c: R.col }); text(R.age + '세, ' + R.job, sx, y + 21, { size: 10 }); stats(sx, y + 38, 14); } moveList(sel, mx, y + 7, Math.min(16, (ph - 22) / 4.4)); button('ok', '결정', px + pw - 90, y + ph / 2 - 19, 82, 38, start, true);
+    const y = y0 + s + 6, ph = H - y - 5, px = Math.max(4, (W - 440) / 2), pw = W - px * 2; panel(px,y,pw,ph,'#241c50',R.col);
+    const portraitW=pw>=372?73:58;
+    selectPortrait(KEYS.indexOf(sel),px+4,y+4,portraitW,ph-8,true);
+    previewDot(sel,fr,px+portraitW+5,y+4,pw>=372?40:27,ph-8);
+    const mx = px + pw - 192, sx = px + 120; if (pw >= 372) { text(R.name, sx, y + 6, { c: R.col }); text(R.age + '세, ' + R.job, sx, y + 21, { size: 10 }); stats(sx, y + 38, 14); } moveList(sel, mx, y + 7, Math.min(16, (ph - 22) / 4.4)); button('ok', '결정', px + pw - 90, y + ph / 2 - 19, 82, 38, start, true);
   }
 }
 function start() { foes = KEYS.filter(k => k !== sel).sort(() => Math.random() - .5); round = 0; go('vs'); }
@@ -863,23 +905,12 @@ function frame(now) {
   ui = []; if (scr === 'fight') drawFight(); else if (scr === 'title') drawTitle(); else if (scr === 'select') drawSelect(); else if (scr === 'vs') drawVs(); else if (scr === 'champ') drawChamp();
   if (showFps) { fpsN++; if (now - fpsT > 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; } text(fps + ' FPS', L.W / 2, 24, { size: 10, al: 'c' }); }
 }
-// Halla's accepted appearance is kept. The other wrestlers now use independent
-// pose-registered sprite atlases, without any original-silhouette compositing.
-function composeFightArt() {
-  const base=IMG.halla, art=IMG.hallaV2;
-  const c=document.createElement('canvas'); c.width=base.width; c.height=base.height;
-  const g=c.getContext('2d'); g.imageSmoothingEnabled=false;
-  g.drawImage(base,0,0); g.drawImage(art,0,0,c.width,c.height);
-  g.globalCompositeOperation='destination-in'; g.drawImage(base,0,0);
-  g.globalCompositeOperation='source-over'; IMG.halla=c; delete IMG.hallaV2;
-}
 async function boot(state) {
   layout(); addEventListener('resize', layout); if (window.visualViewport) visualViewport.addEventListener('resize', layout);
   const bar = p => { rect(0, 0, L.W, L.H, '#0a0818'); rect(L.W / 2 - 61, L.H / 2 - 5, 122, 10, '#6c60a8'); rect(L.W / 2 - 60, L.H / 2 - 4, 120, 8, '#0a0818'); rect(L.W / 2 - 60, L.H / 2 - 4, 120 * p, 8, '#f0c048'); };
   try {
-    bar(0); IMG.at = await (await fetch('art/atlas-v3.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2' }; for (const k of KEYS) files[k] = k === 'halla' ? k : k + '-v3'; files.hallaV2='halla-v2'; const names = Object.keys(files); let done = 0;
+    bar(0); IMG.at = await (await fetch('art/atlas-v4.json')).json(); const files = { ref: 'ref', card: 'card', big: 'big', icon: 'icon', title: 'title', titleS: 'title_s', logo: 'logo', arena0: 'arena0', arena1: 'arena1', rosterV2: 'roster-v2', rosterSelect:'roster-select-v3' }; for (const k of KEYS) files[k] = k === 'magma' ? k+'-v3' : k+'-v4'; const names = Object.keys(files); let done = 0;
     await Promise.all(names.map(n => new Promise((ok, no) => { const i = new Image(); i.onload = () => { IMG[n] = i; bar(++done / names.length); ok(); }; i.onerror = () => no(new Error(n)); i.src = 'art/' + files[n] + '.png'; })));
-    composeFightArt();
     buildColliders();
   } catch (err) { bar(0); text('그림을 불러오지 못했어요. 새로고침해 주세요.', L.W / 2, L.H / 2 + 12, { al: 'c', size: 10 }); return; }
   if (document.fonts) { const ld = Promise.all(Object.values(FONT).map(f => document.fonts.load(f, '가'))).then(() => tcache.clear()).catch(() => {}); await Promise.race([ld, new Promise(r => setTimeout(r, 2500))]); }
